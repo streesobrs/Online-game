@@ -1386,9 +1386,19 @@ export function renderProfile(container) {
   function renderMailList(sideEl, detailEl) {
     let list = mails || [];
     if (mailFilter === 'unread') list = list.filter((m) => !m.claimed && !m.read);
-    list = [...list]
-      .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0))
-      .slice(0, 100);
+    // 普通邮件最多展示 100 封；重要邮件不计入上限，始终保留
+    const sorted = [...list]
+      .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
+    list = [];
+    let normalCount = 0;
+    for (const m of sorted) {
+      if (m.important) {
+        list.push(m);
+      } else if (normalCount < 100) {
+        normalCount += 1;
+        list.push(m);
+      }
+    }
 
     sideEl.innerHTML = '';
     if (list.length === 0) {
@@ -1406,8 +1416,8 @@ export function renderProfile(container) {
           (!m.claimed && !m.read ? ' unread' : ''),
         onClick: () => { selectedMailId = m.id; renderMailList(sideEl, detailEl); },
       }, [
-        el('div', { class: 'profile-mail-list-title' }, m.title || '邮件'),
-        el('div', { class: 'profile-mail-list-meta' }, `${m.from || '系统'} · ${formatDate(m.timestamp || m.createdAt)}`),
+        el('div', { class: 'profile-mail-list-title' }, `${m.important ? '📌 ' : ''}${m.title || '邮件'}`),
+        el('div', { class: 'profile-mail-list-meta' }, `${m.from || '系统'} · ${formatDate(m.timestamp || m.createdAt)}${m.important ? ' · 重要' : ''}`),
       ]));
     });
 
@@ -1430,14 +1440,16 @@ export function renderProfile(container) {
       : hasRewards
         ? el('button', { class: 'profile-mail-btn primary', onClick: () => mailClaim(mail.id) }, '领取')
         : el('button', { class: 'profile-mail-btn', onClick: () => mailRead(mail.id) }, '标记已读');
-    const deleteBtn = el('button', { class: 'profile-mail-btn danger', onClick: () => mailDelete(mail.id) }, '删除');
+    const deleteBtn = mail.important
+      ? null
+      : el('button', { class: 'profile-mail-btn danger', onClick: () => mailDelete(mail.id) }, '删除');
 
     return el('div', { class: 'profile-mail-detail-body' }, [
       el('div', { class: 'profile-mail-detail-head' }, [
-        el('div', { class: 'profile-mail-detail-title' }, mail.title || '邮件'),
-        el('span', { class: 'profile-mail-status', style: `color:${statusColor};` }, statusText),
+        el('div', { class: 'profile-mail-detail-title' }, `${mail.important ? '📌 ' : ''}${mail.title || '邮件'}`),
+        el('span', { class: 'profile-mail-status', style: `color:${statusText};` }, statusText),
       ]),
-      el('div', { class: 'profile-mail-detail-meta' }, `${mail.from || '系统'} · ${formatDate(mail.timestamp || mail.createdAt)}`),
+      el('div', { class: 'profile-mail-detail-meta' }, `${mail.from || '系统'} · ${formatDate(mail.timestamp || mail.createdAt)}${mail.important ? ' · 重要邮件 · 永久有效' : ''}`),
       mail.content ? el('div', { class: 'profile-mail-content' }, mail.content) : null,
       mailRewardsSection(mail),
       el('div', { class: 'profile-mail-actions' }, [actionBtn, deleteBtn]),

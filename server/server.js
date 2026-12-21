@@ -1251,6 +1251,14 @@ app.put('/api/survivors/save', authenticateUser, async (req, res) => {
       updatedAt
     });
     res.json({ success: true, updatedAt });
+    // 存档写入后异步检查刷怪肉鸽成就，不阻塞保存响应
+    checkSurvivorAchievements(req.authAccountId, {
+      meta: payload.meta,
+      best: payload.best,
+      stats: payload.stats,
+    }).catch((err) => {
+      logger.warn('刷怪肉鸽成就检查异常', { accountId: req.authAccountId, error: err.message });
+    });
   } catch (err) {
     logger.warn('保存刷怪肉鸽存档失败', { accountId: req.authAccountId, error: err.message });
     res.status(500).json({ success: false, message: '保存存档失败' });
@@ -2479,8 +2487,10 @@ logger.info('用户管理器初始化完成');
 const achievementManager = new AchievementManager(accountManager, userManager);
 achievementManager.operationLogger = operationLogger;
 // 启动时同步勋章数据；随后迁移旧账号的棋种统计键（串行执行，避免同时写同一批账号文件）
-achievementManager.syncAllBadges()
+achievementManager.migrateLegacyAchievementIds()
+  .then(() => achievementManager.syncAllBadges())
   .then(() => accountManager.migrateLegacyGameStats())
+  .then(() => achievementManager.redistributeAchievementRewards())
   .catch(err => logger.warn('启动数据迁移失败', { error: err.message }));
 logger.info('勋章系统初始化完成');
 
@@ -2718,7 +2728,26 @@ function recordSessionClient(socket, session, data) {
 // 肉鸽试炼 rogueMaxFloor/rogueHighScore，成就条件与这里一一对应
 // rogueByGame：可选的肉鸽养成存档（_normalizeRogue 的形状），按 gameKey 传入，
 // games 里不存这份数据（它在独立的 match3 存档文件里）；通关/进阶/角色/硬核统计都从它派生
-function buildGameTypeStats(games, rogueByGame = null) {
+function normalizeSurvivorGameStats(record) {
+  const s = record?.stats || {};
+  const meta = record?.meta || {};
+  const best = record?.best || {};
+  const num = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0);
+  const talentLevels = Object.values(meta.talents || {}).reduce((sum, v) => sum + num(v), 0);
+  return {
+    runs: num(s.totalRuns),
+    totalTime: num(s.totalTimeSec),
+    kills: num(s.totalKills),
+    bossKills: num(s.totalBossKills),
+    bestTime: Math.max(num(s.bestTimeSec), num(best.time)),
+    bestKills: Math.max(num(s.bestKills), num(best.kills)),
+    bestLevel: num(s.bestLevel),
+    talentLevels,
+    talentEarned: num(meta.earned),
+  };
+}
+
+function buildGameTypeStats(games, rogueByGame = null, survivorSave = null) {
   const stats = {
     bestStreak: 0,
     bestMaxStreak: 0,
@@ -2738,17 +2767,39 @@ function buildGameTypeStats(games, rogueByGame = null) {
     gameTypeRogueCharWins: {},
     gameTypeRogueCharRuns: {},
     gameTypeGames: {},
+    gameTypeLosses: {},
+    gameTypeMaxStreaks: {},
     gameTypeLandlordWins: {},
     gameTypeFarmerWins: {},
     gameTypeSprings: {},
     gameTypeAntiSprings: {},
     gameTypeBombs: {},
-    gameTypeMaxMultiplier: {}
+    gameTypeMaxMultiplier: {},
+    gameTypeRockets: {},
+    gameTypeBid3: {},
+    gameTypeBid3Wins: {},
+    gameTypeFastWins: {},
+    gameTypeTrusteeWins: {},
+    gameTypeCleanWins: {},
+    gameTypeSpringed: {},
+    gameTypeMaxWinMultiplier: {},
+    // 刷怪肉鸽累计/最佳战绩（独立云存档，不写 accounts.games）
+    gameTypeSurvivorRuns: {},
+    gameTypeSurvivorKills: {},
+    gameTypeSurvivorBossKills: {},
+    gameTypeSurvivorBestTime: {},
+    gameTypeSurvivorBestKills: {},
+    gameTypeSurvivorBestLevel: {},
+    gameTypeSurvivorTotalTime: {},
+    gameTypeSurvivorTalentLevels: {},
+    gameTypeSurvivorTalentEarned: {}
   };
   for (const [gameKey, gd] of Object.entries(games || {})) {
     stats.bestStreak = Math.max(stats.bestStreak, gd.streak || 0);
     stats.bestMaxStreak = Math.max(stats.bestMaxStreak, gd.maxStreak || 0);
     stats.gameTypeWins[gameKey] = gd.wins || 0;
+    stats.gameTypeLosses[gameKey] = gd.losses || 0;
+    stats.gameTypeMaxStreaks[gameKey] = gd.maxStreak || 0;
     stats.gameTypeHighScores[gameKey] = gd.highScore || 0;
     stats.gameTypeMaxLevel[gameKey] = gd.maxLevel || 0;
     stats.gameTypeMaxCombo[gameKey] = gd.maxCombo || 0;
@@ -2764,6 +2815,14 @@ function buildGameTypeStats(games, rogueByGame = null) {
     stats.gameTypeAntiSprings[gameKey] = gd.antiSpringCount || 0;
     stats.gameTypeBombs[gameKey] = gd.bombCount || 0;
     stats.gameTypeMaxMultiplier[gameKey] = gd.maxMultiplier || 0;
+    stats.gameTypeRockets[gameKey] = gd.rocketCount || 0;
+    stats.gameTypeBid3[gameKey] = gd.bid3Count || 0;
+    stats.gameTypeBid3Wins[gameKey] = gd.bid3WinCount || 0;
+    stats.gameTypeFastWins[gameKey] = gd.fastWinCount || 0;
+    stats.gameTypeTrusteeWins[gameKey] = gd.trusteeWins || 0;
+    stats.gameTypeCleanWins[gameKey] = gd.cleanWinCount || 0;
+    stats.gameTypeSpringed[gameKey] = gd.springedCount || 0;
+    stats.gameTypeMaxWinMultiplier[gameKey] = gd.maxWinMultiplier || 0;
     const rogue = rogueByGame?.[gameKey];
     stats.gameTypeRogueWins[gameKey] = rogue?.stats?.wins || 0;
     stats.gameTypeRogueBossKills[gameKey] = rogue?.stats?.bossKills || 0;
@@ -2780,7 +2839,61 @@ function buildGameTypeStats(games, rogueByGame = null) {
     // 各角色累计出战轮数（开发方案 3.8 扩展）：供「出战 N 轮」类角色成就取数
     stats.gameTypeRogueCharRuns[gameKey] = charRuns;
   }
+  if (survivorSave) {
+    const sv = normalizeSurvivorGameStats(survivorSave);
+    stats.gameTypeGames.survivors = sv.runs;
+    stats.gameTypeSurvivorRuns.survivors = sv.runs;
+    stats.gameTypeSurvivorKills.survivors = sv.kills;
+    stats.gameTypeSurvivorBossKills.survivors = sv.bossKills;
+    stats.gameTypeSurvivorBestTime.survivors = sv.bestTime;
+    stats.gameTypeSurvivorBestKills.survivors = sv.bestKills;
+    stats.gameTypeSurvivorBestLevel.survivors = sv.bestLevel;
+    stats.gameTypeSurvivorTotalTime.survivors = sv.totalTime;
+    stats.gameTypeSurvivorTalentLevels.survivors = sv.talentLevels;
+    stats.gameTypeSurvivorTalentEarned.survivors = sv.talentEarned;
+  }
   return stats;
+}
+
+/** 刷怪肉鸽存档更新后检查成就（含新手成就、累计/最佳战绩成就） */
+async function checkSurvivorAchievements(accountId, saveRecord) {
+  if (!achievementManager) return;
+  try {
+    const account = await accountManager.getAccount(accountId);
+    if (!account) return;
+    const stats = account.stats || {};
+    const activityInfo = accountManager.normalizeActivity(account.account?.activity || {});
+    const activity = activityInfo.activity || {};
+    const gameTypeStats = buildGameTypeStats(account.games, null, saveRecord);
+    const playedGameTypes = account.games
+      ? Object.keys(account.games).filter((k) => (account.games[k].totalGames || 0) > 0).length
+      : 0;
+    const unlocked = await achievementManager.checkAchievements(accountId, {
+      ...stats,
+      ...(stats.flags || {}),
+      ...activity,
+      level: account.account?.profile?.level || 1,
+      streak: gameTypeStats.bestStreak,
+      maxStreak: gameTypeStats.bestMaxStreak,
+      allGameTypes: playedGameTypes >= 3,
+      singleGameType: playedGameTypes === 1 && (stats.totalGames || 0) > 1,
+      wins: stats.totalWins || 0,
+      losses: stats.totalLosses || 0,
+      draws: stats.totalDraws || 0,
+      badges: stats.badges || 0,
+      ...gameTypeStats,
+      timestamp: Date.now(),
+    });
+    if (unlocked.length > 0) {
+      const socket = userManager.getSocketByAccountId?.(accountId);
+      if (socket && socket.connected) {
+        socket.emit('achievements_unlocked', { achievements: unlocked });
+      }
+      await userManager.syncAccountData(accountId, io).catch(() => {});
+    }
+  } catch (err) {
+    logger.warn('刷怪肉鸽成就检查失败', { accountId, error: err.message });
+  }
 }
 
 /**
@@ -3753,9 +3866,11 @@ io.on('connection', (socket) => {
       // 聚合所有游戏类型的统计（胜利 / 最高分 / 消消乐各玩法进度），供 game_type 类成就使用
       // 肉鸽通关 / Boss 数在独立养成存档里，单独取一次（读缓存文件，开销与拉星表同级）
       const rogueMeta = await accountManager.getMatch3Rogue(userSession.accountId);
+      const survivorSave = await dataStore.readOne('survivorSaves', userSession.accountId);
       const gameTypeStats = buildGameTypeStats(
         account?.games,
         rogueMeta ? { match3: rogueMeta } : null,
+        survivorSave,
       );
 
       // 兼容新旧成就格式：统一转为纯ID数组

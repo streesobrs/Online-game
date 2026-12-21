@@ -5,6 +5,7 @@ const logger = require('../utils/logger');
 const config = require('../config');
 const dataStore = require('../utils/dataStore');
 const sessionToken = require('../utils/sessionToken');
+const { normalizeAchievementId, normalizeAchievementList } = require('./achievementIds');
 const fs = require('fs');
 const path = require('path');
 
@@ -2297,6 +2298,14 @@ class AccountManager {
           antiSpringCount: 0,
           bombCount: 0,
           maxMultiplier: 0,
+          rocketCount: 0,
+          bid3Count: 0,
+          bid3WinCount: 0,
+          fastWinCount: 0,
+          trusteeWins: 0,
+          cleanWinCount: 0,
+          springedCount: 0,
+          maxWinMultiplier: 0,
           lastPlayedAt: null
         }
       };
@@ -2384,6 +2393,15 @@ class AccountManager {
         if (extra.antiSpring) ddz.antiSpringCount = (ddz.antiSpringCount || 0) + 1;
         ddz.bombCount = (ddz.bombCount || 0) + Math.max(0, Number(extra.bombCount) || 0);
         ddz.maxMultiplier = Math.max(ddz.maxMultiplier || 0, Number(extra.multiplier) || 0);
+        // 趣味成就用统计
+        ddz.rocketCount = (ddz.rocketCount || 0) + Math.max(0, Number(extra.rocketCount) || 0);
+        if (extra.bid3) ddz.bid3Count = (ddz.bid3Count || 0) + 1;
+        if (extra.bid3Win) ddz.bid3WinCount = (ddz.bid3WinCount || 0) + 1;
+        if (extra.fastWin) ddz.fastWinCount = (ddz.fastWinCount || 0) + 1;
+        if (extra.trusteeWin) ddz.trusteeWins = (ddz.trusteeWins || 0) + 1;
+        if (extra.cleanWin) ddz.cleanWinCount = (ddz.cleanWinCount || 0) + 1;
+        if (extra.springed) ddz.springedCount = (ddz.springedCount || 0) + 1;
+        ddz.maxWinMultiplier = Math.max(ddz.maxWinMultiplier || 0, Number(extra.winMultiplier) || 0);
       }
 
       // 更新统计数据
@@ -3312,23 +3330,27 @@ class AccountManager {
         };
       }
 
-      // 兼容新旧格式：统一转为纯ID数组
+      // 兼容新旧格式：统一为语义化字符串 ID 数组
+      const normalizedId = normalizeAchievementId(achievementId);
+      if (!normalizedId) {
+        return { success: false, message: '无效的成就 ID' };
+      }
       let achievements = this._normalizeAchievements(account.achievements || []);
-      if (achievements.includes(achievementId)) {
+      if (achievements.includes(normalizedId)) {
         return {
           success: false,
           message: '该成就已解锁'
         };
       }
 
-      achievements.push(achievementId);
+      achievements.push(normalizedId);
       await dataStore.update('accounts', { 'account.id': id }, { achievements, 'account.updatedAt': Date.now() });
-      logger.info('管理员添加用户成就', { id, achievementId });
+      logger.info('管理员添加用户成就', { id, achievementId: normalizedId });
 
       return {
         success: true,
         message: '成就添加成功',
-        achievementId: achievementId
+        achievementId: normalizedId
       };
     } catch (err) {
       logger.error('添加用户成就失败', { id, achievementId, error: err.message });
@@ -3339,14 +3361,9 @@ class AccountManager {
     }
   }
 
-  // 将成就数据统一转为纯ID数组（兼容旧格式 [{id, unlockedAt}]）
+  // 将成就数据统一为语义化字符串 ID 数组（兼容历史数字 ID / 旧对象格式）
   _normalizeAchievements(achievements) {
-    if (!achievements || achievements.length === 0) return [];
-    if (typeof achievements[0] === 'number' || typeof achievements[0] === 'string') {
-      return achievements.slice(); // 已经是纯ID数组
-    }
-    // 旧格式：对象数组，提取 id 字段
-    return achievements.map(a => a.id);
+    return normalizeAchievementList(achievements);
   }
 
   // 管理员移除用户成就
@@ -3361,8 +3378,9 @@ class AccountManager {
       }
 
       // 兼容新旧格式
+      const normalizedId = normalizeAchievementId(achievementId);
       const achievements = this._normalizeAchievements(account.achievements || []);
-      const index = achievements.indexOf(achievementId);
+      const index = achievements.indexOf(normalizedId);
       if (index === -1) {
         return {
           success: false,
@@ -3372,12 +3390,12 @@ class AccountManager {
 
       achievements.splice(index, 1);
       await dataStore.update('accounts', { 'account.id': id }, { achievements, 'account.updatedAt': Date.now() });
-      logger.info('管理员移除用户成就', { id, achievementId });
+      logger.info('管理员移除用户成就', { id, achievementId: normalizedId });
 
       return {
         success: true,
         message: '成就移除成功',
-        achievementId: achievementId
+        achievementId: normalizedId
       };
     } catch (err) {
       logger.error('移除用户成就失败', { id, achievementId, error: err.message });
@@ -4079,10 +4097,7 @@ class AccountManager {
       minTotalGames: Math.max(0, parseInt(c.minTotalGames, 10) || 0),
       minGames,
       achievements: Array.isArray(c.achievements)
-        ? c.achievements
-          .map(id => String(id).trim())
-          .filter(id => id.length > 0)
-          .slice(0, 50)
+        ? normalizeAchievementList(c.achievements).slice(0, 50)
         : []
     };
   }
@@ -6473,10 +6488,14 @@ class AccountManager {
       // 生效时间早于送达时间时按送达时间算，避免邮件带着一个「过去」的开始时间。
       const baseTime = Number(mailData.deliverTime) || now;
       const validFrom = Math.max(Number(mailData.validFrom) || 0, baseTime);
-      const durationMinutes = Math.max(0, parseInt(mailData.durationMinutes, 10) || 0);
-      const validUntil = durationMinutes > 0
-        ? validFrom + durationMinutes * 60 * 1000
-        : (Number(mailData.validUntil) || 0);
+      // 重要邮件：永久有效、不占邮箱数量上限、不可删除
+      const important = mailData.important === true;
+      const durationMinutes = important ? 0 : Math.max(0, parseInt(mailData.durationMinutes, 10) || 0);
+      const validUntil = important
+        ? 0
+        : (durationMinutes > 0
+          ? validFrom + durationMinutes * 60 * 1000
+          : (Number(mailData.validUntil) || 0));
 
       const mail = {
         id: Date.now().toString(36) + Math.random().toString(36).substr(2, 6),
@@ -6490,6 +6509,9 @@ class AccountManager {
         exp: mailData.exp || 0,
         tickets: Math.max(0, parseInt(mailData.tickets, 10) || 0),
         from: mailData.from || '系统',
+        important,
+        permanent: important,
+        meta: mailData.meta && typeof mailData.meta === 'object' ? mailData.meta : null,
         // 生效时间区间：validUntil 为 0 表示长期有效
         validFrom,
         validUntil,
@@ -6510,10 +6532,14 @@ class AccountManager {
       if (!mailStore.mails) mailStore.mails = [];
       mailStore.mails.unshift(mail);
 
-      // 限制邮件数量，最多保留 500 封
-      // （每账号的邮件存在 dataStore 的独立文件里，上限直接决定单文件体积，调大前先估一下磁盘）
+      // 限制普通邮件数量，最多保留 500 封；重要邮件不计入上限，也不会被挤掉
       if (mailStore.mails.length > MAIL_LIMIT) {
-        mailStore.mails = mailStore.mails.slice(0, MAIL_LIMIT);
+        let normalKept = 0;
+        mailStore.mails = mailStore.mails.filter((m) => {
+          if (m.important) return true;
+          normalKept += 1;
+          return normalKept <= MAIL_LIMIT;
+        });
       }
 
       await this._saveMailStore(userId, mailStore);
@@ -7114,6 +7140,12 @@ class AccountManager {
         return { success: true, deleted: 0 };
       }
 
+      const target = mailStore.mails.find(m => m.id === mailId);
+      if (!target) return { success: true, deleted: 0 };
+      if (target.important) {
+        return { success: false, message: '重要邮件不可删除' };
+      }
+
       const beforeLen = mailStore.mails.length;
       mailStore.mails = mailStore.mails.filter(m => m.id !== mailId);
       const deleted = beforeLen - mailStore.mails.length;
@@ -7149,7 +7181,8 @@ class AccountManager {
       }
 
       const beforeLen = mailStore.mails.length;
-      mailStore.mails = mailStore.mails.filter(m => !m.claimed);
+      // 重要邮件永久保留，不参与「清理已领取邮件」
+      mailStore.mails = mailStore.mails.filter(m => !m.claimed || m.important);
       const deleted = beforeLen - mailStore.mails.length;
 
       await this._saveMailStore(userId, mailStore);

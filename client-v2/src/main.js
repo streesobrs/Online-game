@@ -27,6 +27,7 @@ import { renderLoginPage } from './features/auth/login-page.js';
 import { renderGames } from './features/games/index.js';
 import { renderChat, initFloatingChat } from './features/chat/index.js';
 import { startOnboardingIfNeeded } from './components/onboarding.js';
+import { initAnnouncementPopup } from './features/announcements/popup.js';
 // 成就模块顶层注册了「成就解锁弹窗」的常驻监听：任何对局结算都可能触发，
 // 不能等打开个人中心的成就 Tab 才加载（否则弹窗永远不出现）
 import './features/achievements/index.js';
@@ -124,6 +125,9 @@ setRouteGuard((id) => {
 
 // 4. 初始化路由（hashchange 监听 + 处理当前 hash）
 initRouter();
+
+// 4.0 全局公告弹窗：任意页面访问只弹一次，切换路由不重复
+initAnnouncementPopup();
 
 // 4.1 新手引导：进入游戏大厅且已登录时自动触发（覆盖登录页登录 / 自动登录 / 刷新重进）
 store.subscribe('currentView', (id) => {

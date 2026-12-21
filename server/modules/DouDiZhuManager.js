@@ -750,6 +750,9 @@ class DouDiZhuManager {
       playedCards: [],
       playCounts: [0, 0, 0],
       playerBombs: [0, 0, 0],
+      playerRockets: [0, 0, 0],
+      usedTrustee: [false, false, false],
+      totalBombs: 0,
       lastAction: null,
       lastPlay: null,
       passCount: 0,
@@ -940,6 +943,9 @@ class DouDiZhuManager {
     room.playedCards = [];
     room.playCounts = [0, 0, 0];
     room.playerBombs = [0, 0, 0];
+    room.playerRockets = [0, 0, 0];
+    room.usedTrustee = [false, false, false];
+    room.totalBombs = 0;
     room.lastAction = null;
     room.lastPlay = null;
     room.passCount = 0;
@@ -1011,6 +1017,10 @@ class DouDiZhuManager {
     if (combo.type === 'bomb' || combo.type === 'rocket') {
       room.multiplier *= 2;
       room.playerBombs[seat] = (room.playerBombs[seat] || 0) + 1;
+      room.totalBombs = (room.totalBombs || 0) + 1;
+      if (combo.type === 'rocket') {
+        room.playerRockets[seat] = (room.playerRockets[seat] || 0) + 1;
+      }
     }
     room.passCount = 0;
     room.lastActionAt = Date.now();
@@ -1196,12 +1206,21 @@ class DouDiZhuManager {
         savedAt: endTime,
       };
 
+      const bid3 = (room.bids || []).some((b) => b.seat === index && b.score === 3);
       const extra = {
         isLandlord,
         spring: isLandlord && !!room.spring,
         antiSpring: !isLandlord && !!room.antiSpring,
         bombCount: room.playerBombs?.[index] || 0,
         multiplier: room.multiplier || 1,
+        rocketCount: room.playerRockets?.[index] || 0,
+        bid3,
+        bid3Win: bid3 && win,
+        fastWin: win && duration <= 2 * 60 * 1000,
+        trusteeWin: win && !!room.usedTrustee?.[index],
+        cleanWin: win && (room.totalBombs || 0) === 0,
+        springed: (isLandlord && !!room.antiSpring) || (!isLandlord && !!room.spring),
+        winMultiplier: win ? (room.multiplier || 1) : 0,
       };
 
       await dataStore.add('games', record);
@@ -1223,6 +1242,7 @@ class DouDiZhuManager {
       const games = account.games || {};
       const mapFields = {
         wins: 'gameTypeWins',
+        losses: 'gameTypeLosses',
         totalGames: 'gameTypeGames',
         landlordWins: 'gameTypeLandlordWins',
         farmerWins: 'gameTypeFarmerWins',
@@ -1230,17 +1250,18 @@ class DouDiZhuManager {
         antiSpringCount: 'gameTypeAntiSprings',
         bombCount: 'gameTypeBombs',
         maxMultiplier: 'gameTypeMaxMultiplier',
+        rocketCount: 'gameTypeRockets',
+        bid3Count: 'gameTypeBid3',
+        bid3WinCount: 'gameTypeBid3Wins',
+        fastWinCount: 'gameTypeFastWins',
+        trusteeWins: 'gameTypeTrusteeWins',
+        cleanWinCount: 'gameTypeCleanWins',
+        springedCount: 'gameTypeSpringed',
+        maxWinMultiplier: 'gameTypeMaxWinMultiplier',
+        maxStreak: 'gameTypeMaxStreaks',
       };
-      const stats = {
-        gameTypeWins: {},
-        gameTypeGames: {},
-        gameTypeLandlordWins: {},
-        gameTypeFarmerWins: {},
-        gameTypeSprings: {},
-        gameTypeAntiSprings: {},
-        gameTypeBombs: {},
-        gameTypeMaxMultiplier: {},
-      };
+      const stats = {};
+      Object.values(mapFields).forEach((bucket) => { stats[bucket] = {}; });
       let bestStreak = 0;
       let bestMaxStreak = 0;
       for (const [key, g] of Object.entries(games)) {
@@ -1324,6 +1345,7 @@ class DouDiZhuManager {
 
     const want = data?.trustee !== false;
     room.seats[seat].trustee = want;
+    if (want) room.usedTrustee[seat] = true;
     if (room.currentSeat === seat) {
       room.turnToken += 1;
       this.touchTurn(room);

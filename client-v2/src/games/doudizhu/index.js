@@ -611,23 +611,42 @@ export function renderDouDiZhu(container = viewRoot()) {
     }
   }
 
+  /** 根据状态同步桌面上每家的最新出牌/不出气泡（含结算后的最终状态） */
+  function applyPlaysFromState(payload) {
+    if (payload.phase === 'bid') {
+      state.plays = {};
+      return;
+    }
+    if (payload.phase !== 'play' && payload.phase !== 'ended') return;
+    if (!payload.lastPlay) {
+      state.plays = {};
+    } else {
+      state.plays[payload.lastPlay.seat] = payload.lastPlay;
+    }
+    if (payload.lastAction) {
+      const actionSeat = payload.lastAction.seat;
+      if (payload.lastAction.pass) {
+        if (!payload.lastPlay || payload.lastPlay.seat !== actionSeat) {
+          state.plays[actionSeat] = {
+            passed: true,
+            seat: actionSeat,
+            playerName: payload.players?.[actionSeat]?.name || '',
+          };
+        }
+      } else {
+        Object.keys(state.plays).forEach((k) => {
+          if (state.plays[k] && state.plays[k].passed) delete state.plays[k];
+        });
+      }
+    }
+  }
+
   // ==================== 结算 ====================
 
-  function showResult(info) {
-    if (state.view === 'ended') return;
-    state.view = 'ended';
-    state.gameOver = info;
-    state.deadlineAt = 0;
-    if (countdownEl) {
-      countdownEl.textContent = '';
-      countdownEl.classList.remove('is-danger');
-    }
-
+  function buildResultBox(info) {
     const iAmLandlord = info.seat === info.landlordSeat;
     const iWin = iAmLandlord ? !!info.landlordWin : !info.landlordWin;
-    sfx.play(iWin ? 'ddzWin' : 'ddzLose');
-    const overlay = el('div', { class: 'ddz-overlay' });
-    const box = el('div', { class: `ddz-result ${iWin ? 'is-win' : 'is-lose'}` });
+    const box = el('div', { class: `ddz-result ddz-result--inline ${iWin ? 'is-win' : 'is-lose'}` });
     box.append(el('div', { class: 'ddz-result-icon' }, iWin ? '🏆' : '💤'));
     box.append(el('h2', {}, iWin ? '你赢了' : '你输了'));
     box.append(el('p', {}, info.landlordWin ? '地主先出完了手牌' : '农民方先出完了手牌'));
@@ -650,6 +669,15 @@ export function renderDouDiZhu(container = viewRoot()) {
       }, cardText(c))));
       return row;
     };
+
+    // 最后一手：结算面板里也明确展示赢家打出的牌，避免被面板遮挡后看不到
+    const winningPlay = info.winnerSeat >= 0 ? state.plays?.[info.winnerSeat] : null;
+    if (winningPlay && !winningPlay.passed && winningPlay.cards && winningPlay.cards.length) {
+      const lastRow = el('div', { class: 'ddz-result-row' });
+      lastRow.append(el('span', { class: 'ddz-result-row-label' }, '最后一手'));
+      lastRow.append(renderCardList(winningPlay.cards));
+      detail.append(lastRow);
+    }
 
     if (Array.isArray(info.bottom) && info.bottom.length) {
       const bottomRow = el('div', { class: 'ddz-result-row' });
@@ -704,8 +732,45 @@ export function renderDouDiZhu(container = viewRoot()) {
     });
     box.append(el('div', { class: 'ddz-result-actions' }));
     box.lastChild.append(again, reportBtn, shareBtn, back);
-    overlay.append(box);
-    stage.append(overlay);
+    return box;
+  }
+
+  /** 结算直接显示在牌桌中央区域内，保留左右座位和自己的手牌可见 */
+  function mountResultBox(box) {
+    const centerHost = stage.querySelector('.ddz-center');
+    if (centerHost) {
+      centerHost.replaceChildren(box);
+      centerHost.classList.add('is-result');
+    } else {
+      const overlay = el('div', { class: 'ddz-overlay' });
+      overlay.append(box);
+      stage.append(overlay);
+    }
+  }
+
+  function refreshResult() {
+    if (!state.gameOver) return;
+    mountResultBox(buildResultBox(state.gameOver));
+  }
+
+  function showResult(info) {
+    if (state.view === 'ended') {
+      // 已有结算：用更完整的数据刷新结算面板
+      state.gameOver = { ...state.gameOver, ...info };
+      refreshResult();
+      return;
+    }
+    state.view = 'ended';
+    state.gameOver = info;
+    state.deadlineAt = 0;
+    if (countdownEl) {
+      countdownEl.textContent = '';
+      countdownEl.classList.remove('is-danger');
+    }
+    const iAmLandlord = info.seat === info.landlordSeat;
+    const iWin = iAmLandlord ? !!info.landlordWin : !info.landlordWin;
+    sfx.play(iWin ? 'ddzWin' : 'ddzLose');
+    refreshResult();
   }
 
   function startRematch() {
@@ -744,12 +809,23 @@ export function renderDouDiZhu(container = viewRoot()) {
     },
     ddz_state: (payload) => {
       if (!payload || !payload.roomId) return;
-      if (payload.phase === 'ended' && state.view === 'ended') return;
+      if (payload.phase === 'ended' && state.view === 'ended') {
+        // 结算先到、结束状态后到：用最终状态刷新牌桌背景，再把结算面板挂回中央
+        if (!state.endedStateSynced && state.table && state.table.roomId === payload.roomId) {
+          state.endedStateSynced = true;
+          applyPlaysFromState(payload);
+          state.table = payload;
+          renderTable();
+          refreshResult();
+        }
+        return;
+      }
       const isNewRoom = !state.table || state.table.roomId !== payload.roomId;
       if (isNewRoom) {
         state.selected.clear();
         state.plays = {};
         state.gameOver = null;
+        state.endedStateSynced = false;
         state.view = 'playing';
         state.hintIndex = 0;
         state.turnSig = '';
@@ -758,34 +834,7 @@ export function renderDouDiZhu(container = viewRoot()) {
         state.rematchEarlyPending = false;
         state.animatedPlays = new Set();
       }
-      // 换桌或叫地主阶段：清空每家出牌记录
-      if (isNewRoom || payload.phase === 'bid') {
-        state.plays = {};
-      }
-      // 出牌记录：最新一手记到对应座位；新一轮（两家都不出后）清空
-      if (payload.phase === 'play') {
-        if (!payload.lastPlay) {
-          state.plays = {};
-        } else {
-          state.plays[payload.lastPlay.seat] = payload.lastPlay;
-        }
-        if (payload.lastAction) {
-          const actionSeat = payload.lastAction.seat;
-          if (payload.lastAction.pass) {
-            if (!payload.lastPlay || payload.lastPlay.seat !== actionSeat) {
-              state.plays[actionSeat] = {
-                passed: true,
-                seat: actionSeat,
-                playerName: payload.players?.[actionSeat]?.name || '',
-              };
-            }
-          } else {
-            Object.keys(state.plays).forEach((k) => {
-              if (state.plays[k] && state.plays[k].passed) delete state.plays[k];
-            });
-          }
-        }
-      }
+      applyPlaysFromState(payload);
       const sig = `${payload.roomId}|${payload.phase}|${payload.currentSeat}|${(payload.bids || []).length}|${payload.lastPlay?.seat ?? ''}|${(payload.lastPlay?.cards || []).map((c) => c.id).join(',')}`;
       if (sig !== state.turnSig) {
         state.turnSig = sig;
