@@ -10,6 +10,7 @@
  */
 import { eventBus } from './eventBus.js';
 import { store } from './store.js';
+import { handleSessionExpired } from './session.js';
 
 const io = window.io;
 
@@ -39,6 +40,26 @@ fetch('/version')
 let kickedByServer = false;
 socket.on('kicked', () => {
   kickedByServer = true;
+});
+
+// 登录态失效：服务端明确通知，或连接恢复后未绑定账号（旧版服务端无 session_expired 事件时兜底）
+socket.on('session_expired', (data) => {
+  handleSessionExpired(data?.message || '登录状态已失效，请重新登录');
+});
+socket.on('user_connected', (data) => {
+  if (data && !data.accountId && localStorage.getItem('userToken')) {
+    handleSessionExpired('登录状态已失效，请重新登录');
+  }
+});
+socket.on('error', (data) => {
+  if (data && data.message === '用户未登录') {
+    handleSessionExpired('登录状态已失效，请重新登录');
+  }
+});
+socket.on('account_action_result', (data) => {
+  if (data && !data.success && data.message === '用户未登录') {
+    handleSessionExpired('登录状态已失效，请重新登录');
+  }
 });
 
 socket.on('connect', () => {

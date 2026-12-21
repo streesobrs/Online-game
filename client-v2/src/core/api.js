@@ -7,6 +7,7 @@
  */
 import { store } from './store.js';
 import { toast } from '../components/toast.js';
+import { handleSessionExpired } from './session.js';
 
 const BASE_URL = ''; // 同源相对路径（部署在 /beta/ 或 /preview/ 下均指向当前源）
 
@@ -38,7 +39,13 @@ async function request(path, options = {}) {
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const message = body?.message || body?.error || `HTTP ${res.status}`;
-    throw new Error(message);
+    // 401 统一视为登录态失效：清理本地登录态、提示并跳转登录页
+    if (res.status === 401 && (token || store.get('user'))) {
+      handleSessionExpired(message);
+    }
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
 
   return res.json();

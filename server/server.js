@@ -3054,6 +3054,12 @@ io.on('connection', (socket) => {
       return;
     }
 
+    // 客户端携带了 token 但恢复失败（已过期/无效）：明确通知客户端清理登录态并重新登录
+    if (data?.token && data.token !== 'none' && !userSession.accountId) {
+      socket.emit('session_expired', { message: '登录状态已失效，请重新登录' });
+      logger.info('客户端Token已失效，已提示重新登录', { socketId: socket.id });
+    }
+
     // 记录本次连接使用的客户端类型（v1 / v2）
     recordSessionClient(socket, userSession, data);
 

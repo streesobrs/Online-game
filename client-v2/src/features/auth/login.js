@@ -7,6 +7,7 @@
 import { store } from '../../core/store.js';
 import { eventBus } from '../../core/eventBus.js';
 import * as auth from '../../core/auth.js';
+import { handleSessionExpired } from '../../core/session.js';
 
 /** 当前是否已登录 */
 export function isLoggedIn() {
@@ -54,8 +55,10 @@ export function initLoginCheck() {
     }
   });
   eventBus.on('user:accountInfo', (data) => {
-    if (!(data && data.success) && window.location.hash !== '#/login') {
-      window.location.hash = '#/login';
+    if (!(data && data.success)) {
+      if (!handleSessionExpired(data?.message) && window.location.hash !== '#/login') {
+        window.location.hash = '#/login';
+      }
     }
   });
 }
