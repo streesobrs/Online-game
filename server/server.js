@@ -3125,7 +3125,7 @@ io.on('connection', (socket) => {
 
     // 客户端携带了 token 但恢复失败（已过期/无效）：明确通知客户端清理登录态并重新登录
     if (data?.token && data.token !== 'none' && !userSession.accountId) {
-      socket.emit('session_expired', { message: '登录状态已失效，请重新登录' });
+      socket.emit('session_expired', { message: '登录状态已失效，请重新登录', token: data.token });
       logger.info('客户端Token已失效，已提示重新登录', { socketId: socket.id });
     }
 
@@ -3361,17 +3361,41 @@ io.on('connection', (socket) => {
     }
 
     if (result.success && result.data) {
-      // 获取当前用户会话
-      const userSession = userManager.getUserBySocketId(socket.id);
+      // 获取当前用户会话（若 client_connect 尚未完成会话初始化，则直接补建会话，避免登录结果成功但 socket 仍未绑定）
+      let userSession = userManager.getUserBySocketId(socket.id);
+      const newAccountId = result.data.account.account.id;
+      if (!userSession) {
+        userSession = {
+          accountId: newAccountId,
+          socketId: socket.id,
+          socket,
+          isReconnect: false,
+          token: result.data.token,
+          nickname: result.data.account.account?.nickname || '未登录',
+          accountType: result.data.account.account?.type || 'registered',
+          status: 'online',
+          game: null,
+          gameType: null,
+          connectedAt: Date.now(),
+          lastActivity: Date.now(),
+          accountData: result.data.account,
+          ip: socket.handshake?.address || '',
+          userAgent: socket.handshake?.headers?.['user-agent'],
+          warningSent: false
+        };
+        userManager.socketToAccount.set(socket.id, newAccountId);
+        userManager.onlineUsers.set(newAccountId, userSession);
+        try { socket.join(newAccountId); } catch (e) { /* 忽略房间加入错误 */ }
+      }
       if (userSession) {
         // 更新用户会话为登录账号
         userSession.accountData = result.data.account;
         userSession.token = result.data.token;
         userSession.nickname = result.data.account.account?.nickname || userSession.nickname;
+        userSession.accountType = result.data.account.account?.type || userSession.accountType || 'registered';
 
         // 更新会话映射
         const oldAccountId = userSession.accountId;
-        const newAccountId = result.data.account.account.id;
 
         if (oldAccountId !== newAccountId) {
           userManager.socketToAccount.set(socket.id, newAccountId);

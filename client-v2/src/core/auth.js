@@ -65,17 +65,20 @@ function handleLoginSuccess(data) {
   if (!resultData || !resultData.token) return false;
 
   const account = normalizeAccount(resultData);
-  store.set('user', account);
-  store.set('token', resultData.token);
+  const inner = resultData.account?.account || resultData.account;
+
+  // 先把 token / 账号 ID / 昵称全部落盘与入 store，再设置 user：
+  // 好友模块等订阅了 store.user，user 一旦变化会立即发起需要鉴权的请求，
+  // 若此时 token 还没写入，会拿着空 token 或旧账号 ID 请求并触发 401 → 误判登录态失效。
   localStorage.setItem(TOKEN_KEY, resultData.token);
+  if (inner?.id) localStorage.setItem(ACCOUNT_ID_KEY, inner.id);
+  if (inner?.nickname) localStorage.setItem(NICKNAME_KEY, inner.nickname);
+  store.set('token', resultData.token);
+  store.set('user', account);
+
   // 通知快捷键等依赖账号设置的模块重新加载（account.shortcuts）
   eventBus.emit('user:accountChanged', account);
-
-  // 提取账号 ID 与昵称（兼容两种结构）
-  const inner = resultData.account?.account || resultData.account;
-  if (inner?.id) localStorage.setItem(ACCOUNT_ID_KEY, inner.id);
   if (inner?.nickname) {
-    localStorage.setItem(NICKNAME_KEY, inner.nickname);
     emit('user_login', { nickname: inner.nickname });
   }
   return true;

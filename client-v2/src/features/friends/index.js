@@ -40,8 +40,11 @@ function refresh() {
 
 /** 拉取好友状态并通知所有视图 */
 export async function loadFriends() {
+  const id = myId();
+  // 未完成登录（缺账号 ID 或 token）时不请求，避免 /api/friends/null 或空 token 触发 401
+  if (!id || !store.get('token')) return;
   try {
-    const res = await api.friends.get(myId());
+    const res = await api.friends.get(id);
     const data = res?.data;
     if (!data) return;
     state = {

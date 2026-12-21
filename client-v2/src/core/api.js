@@ -40,7 +40,8 @@ async function request(path, options = {}) {
     const body = await res.json().catch(() => null);
     const message = body?.message || body?.error || `HTTP ${res.status}`;
     // 401 统一视为登录态失效：清理本地登录态、提示并跳转登录页
-    if (res.status === 401 && (token || store.get('user'))) {
+    // 只有本次请求确实携带了 token 才处理；未登录时的匿名请求返回 401 不应清空切换中的新登录态
+    if (res.status === 401 && token) {
       handleSessionExpired(message);
     }
     const err = new Error(message);

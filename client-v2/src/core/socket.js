@@ -42,12 +42,23 @@ socket.on('kicked', () => {
   kickedByServer = true;
 });
 
+// 本次 client_connect 携带的 token：用于识别“连接建立后才完成登录”导致的过期旧响应
+let connectTokenSent = null;
+
 // 登录态失效：服务端明确通知，或连接恢复后未绑定账号（旧版服务端无 session_expired 事件时兜底）
 socket.on('session_expired', (data) => {
+  const currentToken = localStorage.getItem('userToken');
+  // 服务端针对旧 token 下发的失效通知，用户已经换成新 token 时忽略（避免刚登录成功就被旧响应踢掉）
+  if (data?.token && currentToken && data.token !== currentToken) return;
   handleSessionExpired(data?.message || '登录状态已失效，请重新登录');
 });
 socket.on('user_connected', (data) => {
-  if (data && !data.accountId && localStorage.getItem('userToken')) {
+  if (!data || data.accountId) return;
+  const currentToken = localStorage.getItem('userToken');
+  if (!currentToken) return;
+  // 只有本次连接本来就携带了当前 token、且仍未绑定账号，才认定登录态失效；
+  // 若连接时还没登录（token=none）或期间已经换了新 token，说明这是登录前的旧连接响应，忽略。
+  if (connectTokenSent && connectTokenSent !== 'none' && connectTokenSent === currentToken) {
     handleSessionExpired('登录状态已失效，请重新登录');
   }
 });
@@ -69,10 +80,11 @@ socket.on('connect', () => {
   // 对齐 v1：发送 client_connect（含版本号与 token），
   // 服务端 handleUserConnection 据此绑定账号并置 status='online'，
   // 已登录则回发 login_result（自动登录），这是匹配等操作的前置条件。
+  connectTokenSent = localStorage.getItem('userToken') || 'none';
   socket.emit('client_connect', {
     clientVersion,
     clientType: 'v2',
-    token: localStorage.getItem('userToken') || 'none',
+    token: connectTokenSent,
   });
   // 连接建立前调用 emit() 暂存的事件（成就/历史等初始化请求）在这里补发
   flushPendingEmits();

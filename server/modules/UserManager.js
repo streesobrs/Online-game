@@ -125,6 +125,44 @@ class UserManager {
         }
       }
 
+      // 关键竞态保护：异步校验 token 期间，用户可能已在同一 socket 上完成账号登录。
+      // 此时不能再按匿名/旧 token 会话覆盖，直接复用已绑定的真实账号会话。
+      const boundSession = this.getUserBySocketId(socket.id);
+      if (boundSession && boundSession.accountId && boundSession.accountId !== accountId) {
+        boundSession.socket = socket;
+        boundSession.socketId = socket.id;
+        boundSession.connectedAt = boundSession.connectedAt || Date.now();
+        boundSession.lastActivity = Date.now();
+        const boundAccount = boundSession.accountData?.account || {};
+        socket.emit('user_connected', {
+          accountId: boundSession.accountId,
+          token: boundSession.token,
+          nickname: boundSession.nickname,
+          status: boundSession.status,
+          accountType: boundAccount.type || boundSession.accountType || 'registered',
+          stats: boundSession.accountData?.stats || {},
+          maintenance: config.system.maintenanceEnabled ? {
+            enabled: true,
+            message: config.system.maintenanceMessage,
+            endTime: config.system.maintenanceEndTime || 0,
+            startTime: config.system.maintenanceStartTime,
+            durationMinutes: config.system.maintenanceCountdownMinutes,
+            blockNewGames: config.system.maintenanceBlockNewGames,
+            blockChat: config.system.maintenanceBlockChat,
+            blockShop: config.system.maintenanceBlockShop,
+            blockMail: config.system.maintenanceBlockMail,
+            blockRegister: config.system.maintenanceBlockRegister,
+            blockProfile: config.system.maintenanceBlockProfile
+          } : { enabled: false }
+        });
+        logger.info('连接校验期间已完成登录，复用已绑定会话', {
+          socketId: socket.id,
+          boundAccountId: boundSession.accountId,
+          ignoredTokenAccountId: accountId
+        });
+        return boundSession;
+      }
+
       if (isReconnect) {
         // 重连：恢复已有会话，取消清理定时器
         const existingSession = this.onlineUsers.get(accountId);
