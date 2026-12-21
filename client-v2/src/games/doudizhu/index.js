@@ -18,6 +18,7 @@ import { startGameActivity, stopGameActivity } from '../../core/activity.js';
 import { createFullscreen } from '../../utils/fullscreen.js';
 import { sfx } from '../../core/sfx.js';
 import { classify, TYPE_LABEL } from './rules.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 
 let activeCleanup = null;
 
@@ -35,7 +36,7 @@ const COUNTER_RANKS = [
 
 const DDZ_EVENTS = [
   'ddz_queued', 'ddz_cancelled', 'ddz_no_room', 'ddz_match_success', 'ddz_state',
-  'ddz_error', 'ddz_game_over', 'ddz_left',
+  'ddz_error', 'ddz_game_over', 'ddz_left', 'ddz_economy',
 ];
 
 function loadSortMode() {
@@ -113,6 +114,11 @@ function buildReportText(info) {
         : '已出完'}`);
     });
   }
+  if (info.economy && typeof info.economy.delta === 'number') {
+    const e = info.economy;
+    const sign = e.delta >= 0 ? '+' : '';
+    lines.push(`筹码：${sign}${e.delta}（余额 ${e.beansAfter}，底注 ${e.baseStake} × 倍数 ${e.multiplier}）`);
+  }
   if (info.roomId) lines.push(`房间：${info.roomId}`);
   return lines.join('\n');
 }
@@ -142,7 +148,9 @@ async function copyReport(text) {
 }
 
 export function renderDouDiZhu(container = viewRoot()) {
-  if (typeof activeCleanup === 'function') activeCleanup();
+  // 同页重新挂载（如路由重复进入）时只释放旧视图，不通知服务端离开，
+  // 否则会把刚创建的新房间交给 AI 托管，新页面只能收到 ddz_no_room
+  if (typeof activeCleanup === 'function') activeCleanup({ remount: true });
   startGameActivity();
 
   const wrap = el('section', { class: 'ddz-view' });
@@ -153,6 +161,10 @@ export function renderDouDiZhu(container = viewRoot()) {
   const soundBtn = el('button', { class: 'ddz-fs-btn ddz-sound-btn', type: 'button' }, '🔊 音效');
   const counterBtn = el('button', { class: 'ddz-fs-btn ddz-counter-btn', type: 'button' }, '记牌器');
   const fsBtn = el('button', { class: 'ddz-fs-btn', type: 'button' }, '⤢ 全屏');
+  const walletBox = el('div', { class: 'ddz-wallet', title: '筹码：斗地主独立货币，底注 10 筹码，不影响站点金币' });
+  const walletBeans = el('span', { class: 'ddz-wallet-beans' }, '🪙 --');
+  const walletClaimBtn = el('button', { class: 'ddz-wallet-claim', type: 'button' }, '领筹码');
+  walletBox.append(walletBeans, walletClaimBtn);
   const topTools = el('div', { class: 'ddz-topbar-tools' });
   const refreshSoundBtn = () => {
     const on = sfx.isEnabled();
@@ -174,7 +186,7 @@ export function renderDouDiZhu(container = viewRoot()) {
     fsBtn.classList.toggle('is-active', active);
   });
   fsBtn.addEventListener('click', () => fsCtrl.toggle());
-  topbar.append(backBtn, title, tag, topTools);
+  topbar.append(backBtn, title, tag, walletBox, topTools);
 
   const stage = el('div', { class: 'ddz-stage' });
   wrap.append(topbar, stage);
@@ -197,10 +209,29 @@ export function renderDouDiZhu(container = viewRoot()) {
     actionSig: '',
     turnChimeSig: '',
     deadlineAt: 0,
+    actionLog: [],      // 行动流水（叫分/出牌/不出），供快捷反馈调试时间线
+    actionLogSig: '',
+    bidLogLen: 0,
+    economy: null,      // 筹码钱包快照（斗地主独立经济）
   };
   let disposed = false;
   let countdownEl = null;
   let countdownTimer = null;
+
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'doudizhu',
+    gameName: '斗地主',
+    mode: state.rematching ? 'rematching' : (state.table ? 'playing' : 'idle'),
+    view: state.view,
+    rematching: state.rematching,
+    roomId: state.table?.roomId || state.rematchQueue?.roomId || null,
+    selected: [...state.selected].map((c) => (c && typeof c === 'object' ? { id: c.id, rank: c.rank, suit: c.suit } : c)),
+    plays: state.plays,
+    actions: state.actionLog,
+    gameOver: state.gameOver,
+    deadlineAt: state.deadlineAt,
+    table: state.table,
+  }));
 
   function ensureCountdownTimer() {
     if (countdownTimer) return;
@@ -238,6 +269,11 @@ export function renderDouDiZhu(container = viewRoot()) {
     box.append(el('h2', {}, '斗地主 · 三人对局'));
     box.append(el('p', { class: 'ddz-idle-desc' },
       '54 张牌，叫分抢地主、拿底牌先出，先出完手牌的一方获胜。真人不足 3 人时，等待 6 秒自动补 AI。'));
+    const eco = state.economy;
+    const ecoLine = eco
+      ? `🪙 筹码 ${eco.beans} · 底注 ${eco.baseStake}（× 最终倍数）· 地主输赢 2 倍 · 每日可领 ${eco.dailyBonus} 筹码 · 救济线 ${eco.bankruptLine}（不足自动补到 ${eco.bankruptTarget}）${eco.dailyAvailable ? ' · 今日筹码可领取' : ''}`
+      : '🪙 筹码是斗地主独立货币，不影响站点金币；每日可领一次，余额过低自动发放救济补助';
+    box.append(el('p', { class: 'ddz-idle-tip ddz-idle-economy' }, ecoLine));
     box.append(el('p', { class: 'ddz-idle-tip' }, '匹配在游戏大厅发起，匹配成功后会自动进入牌桌'));
     if (message) box.append(el('p', { class: 'ddz-idle-tip' }, message));
     const back = el('button', { class: 'ddz-btn ddz-btn-primary ddz-start', type: 'button' }, '← 返回游戏大厅');
@@ -313,6 +349,9 @@ export function renderDouDiZhu(container = viewRoot()) {
     const status = player.offline ? ' · 离线' : (player.trustee ? ' · 托管' : '');
     const count = el('div', { class: 'ddz-seat-count' }, `${role} · ${player.cards} 张${status}`);
     panel.append(avatar, name, stack, count);
+    if (!player.isAI && typeof player.beans === 'number') {
+      panel.append(el('div', { class: 'ddz-seat-beans' }, `🪙 ${player.beans}`));
+    }
     return panel;
   }
 
@@ -658,6 +697,14 @@ export function renderDouDiZhu(container = viewRoot()) {
     if (info.antiSpring) tags.push('反春');
     detail.append(el('div', { class: 'ddz-result-tags' }, tags.join(' · ')));
 
+    if (info.economy && typeof info.economy.delta === 'number') {
+      const e = info.economy;
+      const sign = e.delta >= 0 ? '+' : '';
+      detail.append(el('div', {
+        class: `ddz-result-economy ${e.delta >= 0 ? 'is-gain' : 'is-loss'}`,
+      }, `🪙 筹码 ${sign}${e.delta} · 余额 ${e.beansAfter}（${e.baseStake}底注 × ${e.multiplier}倍${e.capped ? '，倍数已封顶' : ''}）`));
+    }
+
     const renderCardList = (cards) => {
       const row = el('span', { class: 'ddz-result-cards' });
       if (!cards || !cards.length) {
@@ -807,8 +854,17 @@ export function renderDouDiZhu(container = viewRoot()) {
       state.turnSig = '';
       if (info && info.roomId) emit('ddz_state_request');
     },
+    ddz_economy: (payload) => {
+      if (!payload) return;
+      if (payload.wallet) applyWallet(payload.wallet);
+      if (payload.message) {
+        if (payload.success) toast.success(payload.message);
+        else toast.info(payload.message);
+      }
+    },
     ddz_state: (payload) => {
       if (!payload || !payload.roomId) return;
+      if (payload.economy) applyWallet(payload.economy);
       if (payload.phase === 'ended' && state.view === 'ended') {
         // 结算先到、结束状态后到：用最终状态刷新牌桌背景，再把结算面板挂回中央
         if (!state.endedStateSynced && state.table && state.table.roomId === payload.roomId) {
@@ -833,8 +889,35 @@ export function renderDouDiZhu(container = viewRoot()) {
         state.rematchQueue = null;
         state.rematchEarlyPending = false;
         state.animatedPlays = new Set();
+        state.actionLog = [];
+        state.actionLogSig = '';
+        state.bidLogLen = 0;
       }
       applyPlaysFromState(payload);
+      // 记录行动流水（叫分 / 出牌 / 不出），供快捷反馈调试时间线使用
+      if (Array.isArray(payload.bids) && payload.bids.length > state.bidLogLen) {
+        payload.bids.slice(state.bidLogLen).forEach((bid) => {
+          state.actionLog.push({ t: Date.now(), phase: 'bid', seat: bid?.seat ?? null, bid });
+        });
+        state.bidLogLen = payload.bids.length;
+        if (state.actionLog.length > 120) state.actionLog.splice(0, state.actionLog.length - 120);
+      }
+      if (payload.lastAction) {
+        const actSig = `${payload.roomId}:${payload.phase}:${payload.lastAction.seat}:${payload.lastAction.pass ? 'p' : 'l'}:${(payload.lastPlay?.cards || []).map((c) => c.id).join(',')}`;
+        if (actSig !== state.actionLogSig) {
+          state.actionLogSig = actSig;
+          const passed = !!payload.lastAction.pass;
+          state.actionLog.push({
+            t: Date.now(),
+            phase: payload.phase,
+            seat: payload.lastAction.seat,
+            pass: passed,
+            type: passed ? null : (payload.lastPlay?.type || null),
+            cards: passed ? [] : (payload.lastPlay?.cards || []).map((c) => ({ id: c.id, rank: c.rank, suit: c.suit, label: c.label || null })),
+          });
+          if (state.actionLog.length > 120) state.actionLog.shift();
+        }
+      }
       const sig = `${payload.roomId}|${payload.phase}|${payload.currentSeat}|${(payload.bids || []).length}|${payload.lastPlay?.seat ?? ''}|${(payload.lastPlay?.cards || []).map((c) => c.id).join(',')}`;
       if (sig !== state.turnSig) {
         state.turnSig = sig;
@@ -891,6 +974,7 @@ export function renderDouDiZhu(container = viewRoot()) {
     },
     ddz_game_over: (payload) => {
       if (!payload) return;
+      if (payload.economyWallet) applyWallet(payload.economyWallet);
       showResult({ ...payload, seat: payload.seat });
     },
     ddz_left: () => {
@@ -919,9 +1003,10 @@ export function renderDouDiZhu(container = viewRoot()) {
   const offReconnect = eventBus.on('socket:reconnect', onReconnect);
   const offConnect = eventBus.on('socket:connect', onReconnect);
 
-  function cleanup() {
+  function cleanup({ remount = false } = {}) {
     if (disposed) return;
     disposed = true;
+    disposeFeedback();
     DDZ_EVENTS.forEach((evt) => {
       if (handlers[evt]) socket.off(evt, handlers[evt]);
     });
@@ -936,8 +1021,10 @@ export function renderDouDiZhu(container = viewRoot()) {
     fsCtrl.destroy();
     if (stage.isConnected && wrap.isConnected && container.contains(wrap)) {
       // 仍在牌桌/结算中就直接退出页面：通知服务端离开，由 AI 托管
-      if (state.view === 'playing' || state.view === 'ended') emit('ddz_leave');
-      else if (state.rematching) emit('ddz_cancel_match');
+      if (!remount) {
+        if (state.view === 'playing' || state.view === 'ended') emit('ddz_leave');
+        else if (state.rematching) emit('ddz_cancel_match');
+      }
       container.replaceChildren();
     }
     stopGameActivity();
@@ -952,9 +1039,29 @@ export function renderDouDiZhu(container = viewRoot()) {
     go('games');
   });
 
+  function applyWallet(wallet) {
+    if (!wallet) return;
+    state.economy = wallet;
+    walletBeans.textContent = `🪙 ${wallet.beans}`;
+    walletClaimBtn.hidden = !wallet.dailyAvailable;
+    walletClaimBtn.disabled = !wallet.dailyAvailable;
+    if (state.view === 'idle' && !state.rematching) {
+      const tip = stage.querySelector('.ddz-idle-economy');
+      if (tip) {
+        tip.textContent = `🪙 筹码 ${wallet.beans} · 底注 ${wallet.baseStake}（× 最终倍数）· 地主输赢 2 倍 · 每日可领 ${wallet.dailyBonus} 筹码 · 救济线 ${wallet.bankruptLine}（不足自动补到 ${wallet.bankruptTarget}）${wallet.dailyAvailable ? ' · 今日筹码可领取' : ''}`;
+      }
+    }
+  }
+
+  walletClaimBtn.addEventListener('click', () => {
+    if (walletClaimBtn.disabled) return;
+    if (!emit('ddz_economy_claim')) toast.error('未连接服务器');
+  });
+
   // 页内先询问服务端是否有进行中的房间（刷新/重连恢复）
   ensureCountdownTimer();
   renderIdle();
+  emit('ddz_economy_request');
   emit('ddz_state_request');
 
   return cleanup;

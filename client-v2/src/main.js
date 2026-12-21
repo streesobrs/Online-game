@@ -29,6 +29,7 @@ import { renderChat, initFloatingChat } from './features/chat/index.js';
 import { startOnboardingIfNeeded } from './components/onboarding.js';
 import { initAnnouncementPopup } from './features/announcements/popup.js';
 import { initUpdatePopup } from './features/announcements/update-popup.js';
+import { initQuickFeedback } from './core/quickFeedback.js';
 // 成就模块顶层注册了「成就解锁弹窗」的常驻监听：任何对局结算都可能触发，
 // 不能等打开个人中心的成就 Tab 才加载（否则弹窗永远不出现）
 import './features/achievements/index.js';
@@ -147,6 +148,9 @@ applyNavMode();
 
 // 7. 初始化常驻悬浮坞（合并聊天 + 在线玩家）
 initFloatingChat();
+
+// 7.1 初始化全局快捷反馈浮钮（各游戏注册上下文后显示）
+initQuickFeedback();
 
 // 8. 自动登录检测
 login.initLoginCheck();

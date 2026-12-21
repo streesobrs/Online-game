@@ -17,6 +17,7 @@ import { el } from '../../utils/dom.js';
 import { toast } from '../../components/toast.js';
 import { modal } from '../../components/modal.js';
 import { go } from '../../core/router.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 
 const DUAL = {
   gridSize: 30,
@@ -91,6 +92,7 @@ export function startDualMatch(container, matchData) {
   }
 
   // ---- 方向控制（防 180° 反转，与 v1 一致）----
+  const inputLog = [];
   function setDirection(dir) {
     if (state.ended || state.respawning) return;
     const cur = state.direction;
@@ -99,6 +101,8 @@ export function startDualMatch(container, matchData) {
     if (dir === 'left' && cur === 'right') return;
     if (dir === 'right' && cur === 'left') return;
     state.nextDirection = dir;
+    inputLog.push({ t: Date.now(), dir });
+    if (inputLog.length > 120) inputLog.shift();
   }
 
   function onKeydown(e) {
@@ -372,11 +376,34 @@ export function startDualMatch(container, matchData) {
 
   toast.success('🎮 匹配成功！双人贪吃蛇开始！');
 
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'snake',
+    gameName: '贪吃蛇（联机）',
+    mode: 'dual',
+    matchId,
+    playerId,
+    opponentId,
+    opponentName: opponentNickname || '',
+    score: state.score,
+    opponentScore: state.score2,
+    gameTimeLeft: state.gameTimeLeft,
+    running: state.running,
+    ended: state.ended,
+    respawning: state.respawning,
+    direction: state.direction,
+    nextDirection: state.nextDirection,
+    snake: state.snake,
+    opponentSnake: state.snake2,
+    foods: state.foods,
+    actions: inputLog,
+  }));
+
   activeMatch = {
     container,
     board,
     gameId: matchId,
     cleanup() {
+      disposeFeedback();
       state.ended = true;
       state.running = false;
       if (state.rafId) cancelAnimationFrame(state.rafId);

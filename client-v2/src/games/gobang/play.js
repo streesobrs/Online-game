@@ -25,6 +25,7 @@ import { sfx } from '../../core/sfx.js';
 import { showRules } from '../rules-dialog.js';
 import { bindGameKeys } from '../game-keys.js';
 import { createMoveLog, exportGameData } from '../move-log.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 import {
   createInfoTags, createLatencyProbe, createStatsPanel, createPauseController, computeMaxChain,
 } from '../game-hud.js';
@@ -602,6 +603,24 @@ export function startMatch(container, matchData) {
   updateTimer();
   timerHandle = setInterval(updateTimer, 1000);
 
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'gobang',
+    gameName: '五子棋（联机）',
+    mode: 'online',
+    gameId,
+    myColor: me === BLACK ? 'black' : 'white',
+    opponentId,
+    opponentName: opponentNickname || opponentName || '',
+    turn: board.turn === BLACK ? 'black' : 'white',
+    gameOver,
+    paused,
+    elapsedSec: Math.floor((Date.now() - gameStart - (pauseCtrl ? pauseCtrl.getPausedMs() : 0)) / 1000),
+    board: board.board,
+    actions: moveLog.getEntries(),
+    lastOwnMove,
+    lastUndoMove,
+  }));
+
   activeMatch = {
     container,
     board,
@@ -610,6 +629,7 @@ export function startMatch(container, matchData) {
     me,
     get gameOver() { return gameOver; },
     cleanup() {
+      disposeFeedback();
       if (stateSyncOff) { stateSyncOff(); stateSyncOff = null; }
       if (stateSyncTimer) clearTimeout(stateSyncTimer);
       offs.forEach((off) => off());

@@ -17,6 +17,7 @@ import { eventBus } from '../../core/eventBus.js';
 import { store } from '../../core/store.js';
 import { go } from '../../core/router.js';
 import { toast } from '../../components/toast.js';
+import { renderGameFeedbackDebug } from './gameFeedbackDebug.js';
 import { modal } from '../../components/modal.js';
 
 const GAME_TYPE_NAMES = {
@@ -25,6 +26,10 @@ const GAME_TYPE_NAMES = {
   'chinese-chess': '象棋',
   snake: '贪吃蛇',
   match3: '消消乐',
+  doudizhu: '斗地主',
+  train3d: '3D 火车驾驶',
+  survivors: '刷怪肉鸽',
+  puzzle: '每日一题',
 };
 
 const FEEDBACK_TYPE_NAMES = {
@@ -39,6 +44,14 @@ const FEEDBACK_STATUS = {
   processing: '处理中',
   resolved: '已解决',
   closed: '已关闭',
+};
+
+/** 游戏内反馈专用的处理状态流转 */
+const GAME_FEEDBACK_STATUS = {
+  pending: '待处理',
+  processing: '处理中',
+  resolved: '已处理',
+  ignored: '已忽略',
 };
 
 const ANNOUNCEMENT_TYPE_NAMES = {
@@ -69,6 +82,7 @@ const TABS = [
   { id: 'mail', label: '邮件物品', icon: '✉️' },
   { id: 'games', label: '对局', icon: '🎮' },
   { id: 'feedback', label: '反馈', icon: '📝' },
+  { id: 'gameFeedback', label: '游戏反馈', icon: '🎯' },
   { id: 'redeem', label: '兑换码', icon: '🎟️' },
   { id: 'update', label: '更新', icon: '🔄' },
 ];
@@ -219,6 +233,9 @@ export function renderAdmin(container) {
     feedbacks: [],
     feedbackLoaded: false,
     feedbackLoading: false,
+    gameFeedbacks: [],
+    gameFeedbackLoaded: false,
+    gameFeedbackLoading: false,
     announcements: [],
     announcementsLoaded: false,
     announcementsLoading: false,
@@ -269,6 +286,7 @@ export function renderAdmin(container) {
     tab.id === 'accounts' ? el('span', { class: 'admin-tab__count', 'data-count': 'accounts' }) : null,
     tab.id === 'games' ? el('span', { class: 'admin-tab__count', 'data-count': 'games' }) : null,
     tab.id === 'feedback' ? el('span', { class: 'admin-tab__count', 'data-count': 'feedback' }) : null,
+    tab.id === 'gameFeedback' ? el('span', { class: 'admin-tab__count', 'data-count': 'gameFeedback' }) : null,
   ])));
 
   const page = el('div', { class: 'admin-page' }, [
@@ -597,6 +615,7 @@ export function renderAdmin(container) {
     if (id !== 'mail') refs.mail = null;
     if (id !== 'update') refs.update = null;
     if (id !== 'redeem') refs.redeem = null;
+    if (id !== 'gameFeedback') refs.gameFeedback = null;
 
     if (id === 'overview') renderOverview();
     else if (id === 'announcements') renderAnnouncements();
@@ -604,6 +623,7 @@ export function renderAdmin(container) {
     else if (id === 'mail') renderMail();
     else if (id === 'games') renderGames();
     else if (id === 'feedback') renderFeedback();
+    else if (id === 'gameFeedback') renderGameFeedback();
     else if (id === 'redeem') renderRedeem();
     else if (id === 'update') renderUpdate();
 
@@ -611,6 +631,7 @@ export function renderAdmin(container) {
       if (id === 'accounts') session.socket.emit('get_all_accounts');
       if (id === 'games' && !state.historyLoaded) session.socket.emit('get_game_history', { limit: 20 });
       if (id === 'feedback' && !state.feedbackLoaded) loadFeedbacks();
+      if (id === 'gameFeedback' && !state.gameFeedbackLoaded) loadGameFeedbacks();
       if (id === 'redeem') session.socket.emit('get_redeem_codes');
       if (id === 'mail') {
         if (!state.templatesLoaded) session.socket.emit('get_mail_templates');
@@ -633,6 +654,7 @@ export function renderAdmin(container) {
       session.socket.emit('get_system_stats');
     }
     if (state.tab === 'feedback') loadFeedbacks();
+    if (state.tab === 'gameFeedback') loadGameFeedbacks();
     if (state.tab === 'redeem') session.socket.emit('get_redeem_codes');
     if (state.tab === 'update') {
       loadUpdateStatus();
@@ -654,6 +676,11 @@ export function renderAdmin(container) {
     if (feedbackCount) {
       const pending = state.feedbacks.filter((f) => f.status === 'pending').length;
       setNodeText(feedbackCount, pending ? String(pending) : '');
+    }
+    const gameFeedbackCount = tabsEl.querySelector('[data-count="gameFeedback"]');
+    if (gameFeedbackCount) {
+      const pending = state.gameFeedbacks.filter((f) => f.status === 'pending').length;
+      setNodeText(gameFeedbackCount, pending ? String(pending) : '');
     }
   }
 
@@ -2086,6 +2113,170 @@ export function renderAdmin(container) {
     } catch (err) {
       toast.error(`更新失败：${err.message}`);
       renderFeedbackBody();
+    }
+  }
+
+  // ===== 游戏内反馈（独立数据与独立处理流程） =====
+  function renderGameFeedback() {
+    content.innerHTML = '';
+    refs.overview = null;
+    refs.accounts = null;
+    refs.games = null;
+    refs.feedback = null;
+
+    const statusSelect = el('select', { class: 'admin-select' }, [
+      el('option', { value: 'all' }, '全部状态'),
+      ...Object.entries(GAME_FEEDBACK_STATUS).map(([value, label]) => el('option', { value }, label)),
+    ]);
+    const gameSelect = el('select', { class: 'admin-select' }, [
+      el('option', { value: 'all' }, '全部游戏'),
+      ...Object.entries(GAME_TYPE_NAMES).map(([value, label]) => el('option', { value }, label)),
+    ]);
+    const list = el('div', { class: 'admin-list', 'data-game-feedback-list': '' });
+    statusSelect.addEventListener('change', () => renderGameFeedbackBody());
+    gameSelect.addEventListener('change', () => renderGameFeedbackBody());
+
+    content.append(section('游戏内反馈', '独立存储与处理：可按游戏/状态筛选，查看对局参数与行动记录，并填写处理备注', [
+      el('div', { class: 'admin-toolbar' }, [statusSelect, gameSelect]),
+      list,
+    ]));
+
+    refs.gameFeedback = { statusSelect, gameSelect, list };
+    if (!state.gameFeedbackLoaded) loadGameFeedbacks();
+    else renderGameFeedbackBody();
+  }
+
+  async function loadGameFeedbacks() {
+    if (!session) {
+      toast.warn('后台尚未连接');
+      return;
+    }
+    state.gameFeedbackLoading = true;
+    if (refs.gameFeedback) {
+      refs.gameFeedback.list.innerHTML = '';
+      refs.gameFeedback.list.append(el('div', { class: 'admin-empty admin-empty--inline' }, [
+        el('div', { class: 'admin-empty__desc' }, '正在加载游戏内反馈…'),
+      ]));
+    }
+    try {
+      const res = await adminFetch('/api/game-feedbacks', {}, session.token);
+      state.gameFeedbacks = Array.isArray(res?.data) ? res.data : [];
+      state.gameFeedbackLoaded = true;
+      updateCounts();
+    } catch (err) {
+      toast.error(`加载游戏内反馈失败：${err.message}`);
+      state.gameFeedbacks = [];
+    } finally {
+      state.gameFeedbackLoading = false;
+      if (state.tab === 'gameFeedback') renderGameFeedbackBody();
+    }
+  }
+
+  function renderGameFeedbackBody() {
+    if (!refs.gameFeedback) return;
+    const { statusSelect, gameSelect, list } = refs.gameFeedback;
+    const statusFilter = statusSelect.value;
+    const gameFilter = gameSelect.value;
+    const rows = state.gameFeedbacks.filter((f) => (statusFilter === 'all' || f.status === statusFilter)
+      && (gameFilter === 'all' || f.gameType === gameFilter));
+
+    list.innerHTML = '';
+    if (!rows.length) {
+      list.append(el('div', { class: 'admin-empty admin-empty--inline' }, [
+        el('div', { class: 'admin-empty__icon' }, '🎯'),
+        el('div', { class: 'admin-empty__desc' }, state.gameFeedbackLoading ? '正在加载游戏内反馈…' : '没有符合条件的游戏内反馈'),
+      ]));
+      return;
+    }
+
+    rows.forEach((fb) => {
+      const statusEl = el('select', {
+        class: 'admin-select admin-select--sm',
+        onChange: (e) => changeGameFeedbackStatus(fb.id, e.target.value, statusEl),
+      }, Object.entries(GAME_FEEDBACK_STATUS).map(([value, label]) => el('option', {
+        value,
+        selected: fb.status === value,
+      }, label)));
+
+      const ctxBlock = fb.gameContext ? renderGameFeedbackDebug(fb) : null;
+
+      const noteInput = el('input', {
+        class: 'admin-input admin-feedback__note-input',
+        type: 'text',
+        maxlength: '200',
+        placeholder: '处理备注（如：已复现原因 / 已修复版本 / 忽略原因）',
+        value: fb.note || '',
+      });
+      const saveNoteBtn = el('button', {
+        class: 'admin-btn admin-btn--sm',
+        type: 'button',
+        onClick: () => saveGameFeedbackNote(fb.id, noteInput.value, saveNoteBtn),
+      }, '保存备注');
+      const handleRow = el('div', { class: 'admin-feedback__handle' }, [noteInput, saveNoteBtn]);
+
+      list.append(el('div', { class: 'admin-feedback' }, [
+        el('div', { class: 'admin-feedback__head' }, [
+          el('div', { class: 'admin-feedback__title' }, [
+            el('span', { class: `admin-badge admin-badge--type-${fb.type || 'other'}` },
+              FEEDBACK_TYPE_NAMES[fb.type] || '反馈'),
+            el('span', { class: 'admin-badge admin-badge--game' },
+              `🎮 ${GAME_TYPE_NAMES[fb.gameType] || fb.gameType || '未知游戏'}`),
+            el('span', { class: 'admin-feedback__name' }, fb.title || '（无标题）'),
+          ]),
+          statusEl,
+        ]),
+        el('div', { class: 'admin-feedback__content' }, fb.content || ''),
+        ctxBlock,
+        handleRow,
+        el('div', { class: 'admin-feedback__meta' },
+          `${fb.nickname || fb.accountId || '匿名'} · ${formatTime(fb.createdAt)}${fb.handledAt ? ` · 最近处理 ${formatTime(fb.handledAt)}` : ''}`),
+      ]));
+    });
+  }
+
+  async function changeGameFeedbackStatus(id, status, selectEl) {
+    if (!session?.token) {
+      toast.warn('后台登录凭证缺失，请刷新页面重试');
+      return;
+    }
+    selectEl.disabled = true;
+    try {
+      const res = await adminFetch(`/api/game-feedbacks/${encodeURIComponent(id)}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ status }),
+      }, session.token);
+      const fb = state.gameFeedbacks.find((item) => item.id === id);
+      if (fb) {
+        fb.status = res?.feedback?.status || status;
+        if (res?.feedback?.handledAt) fb.handledAt = res.feedback.handledAt;
+      }
+      toast.success('处理状态已更新');
+      updateCounts();
+      renderGameFeedbackBody();
+    } catch (err) {
+      toast.error(`更新失败：${err.message}`);
+      renderGameFeedbackBody();
+    }
+  }
+
+  async function saveGameFeedbackNote(id, note, btn) {
+    if (!session?.token) {
+      toast.warn('后台登录凭证缺失，请刷新页面重试');
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await adminFetch(`/api/game-feedbacks/${encodeURIComponent(id)}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ note }),
+      }, session.token);
+      const fb = state.gameFeedbacks.find((item) => item.id === id);
+      if (fb) fb.note = res?.feedback?.note ?? note;
+      toast.success('处理备注已保存');
+      renderGameFeedbackBody();
+    } catch (err) {
+      toast.error(`保存失败：${err.message}`);
+      btn.disabled = false;
     }
   }
 

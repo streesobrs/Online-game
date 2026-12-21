@@ -251,6 +251,12 @@ export const api = {
     submit: (data) => api.post('/api/feedbacks', data),
   },
 
+  /** 游戏内快捷反馈（独立数据文件与独立处理流程） */
+  gameFeedback: {
+    list: () => api.get('/api/game-feedbacks'),
+    submit: (data) => api.post('/api/game-feedbacks', data),
+  },
+
   announcements: {
     /** 公告列表 @param {boolean} [includeExpired=false] 是否包含已过期公告（后台用） */
     list: (includeExpired = false) => api.get(`/api/announcements${includeExpired ? '?includeExpired=1' : ''}`),

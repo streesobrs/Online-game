@@ -28,6 +28,7 @@ import {
 } from '../save/sync.js';
 import { el } from '../../../utils/dom.js';
 import { toast } from '../../../components/toast.js';
+import { registerGameFeedback } from '../../../core/quickFeedback.js';
 import { modal } from '../../../components/modal.js';
 
 function readStore(key) {
@@ -85,6 +86,7 @@ export function renderLevelMode(container, { onExit }) {
   let board = null;
   let viewing = 'list'; // 服务端进度到达时，只有停在列表才刷新，避免打断对局
   let refreshExp = null; // 对局中：奖励配置到达后重刷「预计经验」（列表态为 null）
+  let activeLevel = null; // 当前关卡配置（反馈上下文用）
 
   function disposeBoard() {
     refreshExp = null;
@@ -107,6 +109,7 @@ export function renderLevelMode(container, { onExit }) {
   function renderList() {
     viewing = 'list';
     disposeBoard();
+    activeLevel = null;
     const progress = loadProgress();
 
     const sections = CHAPTERS.map((chapter) => {
@@ -163,6 +166,15 @@ export function renderLevelMode(container, { onExit }) {
   function renderPlay(level) {
     viewing = 'play';
     disposeBoard();
+    activeLevel = {
+      id: level.id,
+      name: level.name,
+      rows: level.rows,
+      cols: level.cols,
+      colors: level.colors,
+      moves: level.moves,
+      goals: level.goals,
+    };
     let finished = false;
     // 目标全部达成后不自动结算：记下达成那一刻的剩余步数（星级依据），
     // 剩余步数可以继续用出去刷分，也可以随时点「提前结算」
@@ -407,9 +419,20 @@ export function renderLevelMode(container, { onExit }) {
   const offResult = onResult(() => {
     if (viewing === 'list') renderList();
   });
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'match3',
+    gameName: '消消乐（闯关）',
+    mode: 'level',
+    screen: viewing,
+    level: activeLevel,
+    board: board ? board.getState() : null,
+    boardSnapshot: board ? board.getSnapshot() : null,
+  }));
+
   requestProgress();
 
   return () => {
+    disposeFeedback();
     offProgress();
     offResult();
     disposeBoard();

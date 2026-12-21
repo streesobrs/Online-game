@@ -29,6 +29,7 @@ const AchievementManager = require('./modules/AchievementManager');
 const AIManager = require('./modules/AIManager');
 const ThemeManager = require('./modules/ThemeManager');
 const FeedbackManager = require('./modules/FeedbackManager');
+const GameFeedbackManager = require('./modules/GameFeedbackManager');
 const AnnouncementManager = require('./modules/AnnouncementManager');
 const ShopManager = require('./modules/ShopManager');
 const LotteryManager = require('./modules/LotteryManager');
@@ -1465,6 +1466,70 @@ app.put('/api/feedbacks/:id/status', authenticateToken, async (req, res) => {
   }
 });
 
+// ========== 游戏内快捷反馈相关API（独立文件与独立处理流程） ==========
+
+// 获取游戏内反馈列表（后台用，需管理员令牌）
+app.get('/api/game-feedbacks', authenticateToken, async (req, res) => {
+  try {
+    const feedbacks = await gameFeedbackManager.getFeedbackList();
+    res.json({
+      success: true,
+      data: feedbacks
+    });
+  } catch (err) {
+    logger.error('获取游戏内反馈列表失败', { error: err.message });
+    res.status(500).json({
+      success: false,
+      message: '获取游戏内反馈列表失败'
+    });
+  }
+});
+
+// 提交游戏内反馈
+app.post('/api/game-feedbacks', authenticateUser, requireSelf(req => req.body.accountId), async (req, res) => {
+  try {
+    const { accountId, nickname, type, title, content, gameType, gameContext } = req.body;
+    if (!accountId || !nickname || !gameType || !title || !content) {
+      return res.status(400).json({
+        success: false,
+        message: '缺少必要参数'
+      });
+    }
+
+    const result = await gameFeedbackManager.submitFeedback(
+      accountId,
+      nickname,
+      { type, title, content, gameType, gameContext }
+    );
+    res.json(result);
+  } catch (err) {
+    logger.error('提交游戏内反馈失败', { error: err.message });
+    res.status(500).json({
+      success: false,
+      message: '提交游戏内反馈失败'
+    });
+  }
+});
+
+// 处理游戏内反馈（更新状态 / 处理备注）
+app.put('/api/game-feedbacks/:id/status', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, note } = req.body;
+    if (status === undefined && note === undefined) {
+      return res.status(400).json({ success: false, message: '缺少需要更新的字段' });
+    }
+    const result = await gameFeedbackManager.updateFeedbackStatus(id, status, note);
+    if (result.success) {
+      logAdminRest(req, 'game_feedback_handle', { status: status ?? null, hasNote: note !== undefined }, { targetId: id, targetName: id });
+    }
+    res.json(result);
+  } catch (err) {
+    logger.error('处理游戏内反馈失败', { error: err.message });
+    res.status(500).json({ success: false, message: '更新失败' });
+  }
+});
+
 // ========== 公告相关API ==========
 
 /** 公告变更后向所有在线客户端推送最新列表 */
@@ -2541,6 +2606,10 @@ logger.info('后台管理系统初始化完成');
 
 const feedbackManager = FeedbackManager;
 logger.info('反馈系统初始化完成');
+const gameFeedbackManager = GameFeedbackManager;
+gameFeedbackManager.accountManager = accountManager;
+gameFeedbackManager.operationLogger = operationLogger;
+logger.info('游戏内反馈系统初始化完成');
 const shopManager = new ShopManager();
 shopManager.operationLogger = operationLogger;
 const lotteryManager = new LotteryManager();

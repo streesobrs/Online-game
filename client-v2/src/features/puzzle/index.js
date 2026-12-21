@@ -11,6 +11,7 @@ import { go } from '../../core/router.js';
 import { createBoard } from '../../games/gobang/board.js';
 import { createChessBoard } from '../../games/chinese-chess/board.js';
 import { getChessMoves } from '../../games/chinese-chess/rules.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 
 /** 把题目棋子转成棋盘数据（0 空 / 1 黑 / 2 白） */
 function buildBoardData(data) {
@@ -341,9 +342,22 @@ export function renderPuzzle(container) {
     el('div', { class: 'puzzle-note text-muted' }, '每日仅首次通关发放奖励，奖励通过邮件发放，请到邮箱领取'),
   ]));
 
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'puzzle',
+    gameName: '每日一题 · 残局挑战',
+    mode: data?.type || data?.gameType || 'puzzle',
+    puzzle: data,
+    selected,
+    submitting,
+    moveHistory,
+    gobangBoard: board ? board.board : null,
+    chessBoard: chess ? chess.board : null,
+  }));
+
   load();
 
   return () => {
+    disposeFeedback();
     cleaned = true;
     resizeObserver.disconnect();
     destroyBoards();

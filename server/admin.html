@@ -2822,6 +2822,10 @@
           <span class="nav-icon">💡</span>
           <span class="nav-text">反馈管理</span>
         </div>
+        <div class="nav-item" onclick="switchView('game-feedbacks')">
+          <span class="nav-icon">🎯</span>
+          <span class="nav-text">游戏反馈</span>
+        </div>
 
         <!-- 数据记录 -->
         <div class="nav-group-label">数据记录</div>
@@ -3808,6 +3812,58 @@
                   </tr>
                 </thead>
                 <tbody id="feedbackList">
+                  <tr>
+                    <td colspan="8" style="text-align:center;color:#6c757d;">加载中...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 游戏内反馈管理（独立数据文件与处理流程） -->
+        <section id="view-game-feedbacks" class="content-section">
+          <div class="data-card">
+            <div class="card-header">
+              <span class="card-title">🎯 游戏内反馈列表</span>
+              <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <select id="gf-status-filter" onchange="loadGameFeedbacks()" style="width:auto;padding:4px 8px;font-size:12px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;">
+                  <option value="all">全部状态</option>
+                  <option value="pending">待处理</option>
+                  <option value="processing">处理中</option>
+                  <option value="resolved">已处理</option>
+                  <option value="ignored">已忽略</option>
+                </select>
+                <select id="gf-game-filter" onchange="loadGameFeedbacks()" style="width:auto;padding:4px 8px;font-size:12px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;">
+                  <option value="all">全部游戏</option>
+                  <option value="gobang">五子棋</option>
+                  <option value="go">围棋</option>
+                  <option value="chinese-chess">象棋</option>
+                  <option value="snake">贪吃蛇</option>
+                  <option value="match3">消消乐</option>
+                  <option value="doudizhu">斗地主</option>
+                  <option value="train3d">3D 火车驾驶</option>
+                  <option value="survivors">刷怪肉鸽</option>
+                  <option value="puzzle">每日一题</option>
+                </select>
+                <span id="gameFeedbackCount" style="font-size:13px;color:#6c757d;"></span>
+              </span>
+            </div>
+            <div style="padding:16px;overflow-x:auto;">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>用户</th>
+                    <th>游戏</th>
+                    <th>类型</th>
+                    <th>标题 / 内容</th>
+                    <th>对局数据</th>
+                    <th>状态</th>
+                    <th>处理备注</th>
+                  </tr>
+                </thead>
+                <tbody id="gameFeedbackList">
                   <tr>
                     <td colspan="8" style="text-align:center;color:#6c757d;">加载中...</td>
                   </tr>
@@ -4849,6 +4905,7 @@
         update: '系统更新',
         realtime: '实时日志',
         feedbacks: '反馈管理',
+        'game-feedbacks': '游戏反馈',
         mail: '邮件系统',
         'exp-records': '经验值获取记录',
         'coin-records': '星钻获取记录',
@@ -4865,6 +4922,7 @@
       if (view === 'dashboard') loadDashboardData();
       if (view === 'users') loadOnlineUsers();
       if (view === 'feedbacks') loadFeedbacks();
+      if (view === 'game-feedbacks') loadGameFeedbacks();
       if (view === 'chat') loadChatMessages();
       if (view === 'accounts') loadAccounts();
       if (view === 'system') { loadSystemStats(); loadSystemSettings(); }
@@ -5622,18 +5680,25 @@
           const typeMap = { bug: '🐛 缺陷', feature: '💡 建议', question: '❓ 疑问', other: '📝 其他' };
           const statusMap = { pending: '待处理', processing: '处理中', resolved: '已解决', closed: '已关闭' };
           const statusColors = { pending: '#e53e3e', processing: '#dd6b20', resolved: '#38a169', closed: '#6c757d' };
+          const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
           let html = '';
           for (const f of data.data) {
             const d = new Date(f.createdAt);
             const time = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
             const nextStatus = f.status === 'pending' ? 'processing' : f.status === 'processing' ? 'resolved' : f.status === 'resolved' ? 'closed' : 'pending';
             const nextLabel = f.status === 'pending' ? '→处理中' : f.status === 'processing' ? '→已解决' : f.status === 'resolved' ? '→已关闭' : '→待处理';
+            const gameBadge = f.gameType
+              ? `<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;background:#eef4ff;color:#2b6cb0;font-size:11px;">🎮 ${escHtml(f.gameType)}</span>`
+              : '';
+            const gameContextHtml = f.gameContext
+              ? `<details style="margin-top:4px;"><summary style="cursor:pointer;font-size:11px;color:#2b6cb0;">对局数据</summary><pre style="margin:4px 0 0;max-height:220px;max-width:420px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:11px;background:#f6f8fb;border:1px solid #e2e8f0;border-radius:6px;padding:6px;">${escHtml(JSON.stringify(f.gameContext, null, 2))}</pre></details>`
+              : '';
             html += `<tr>
               <td style="white-space:nowrap;font-size:12px;">${time}</td>
-              <td>${f.nickname || f.accountId?.slice(0, 8) || '-'}</td>
+              <td>${escHtml(f.nickname || f.accountId?.slice(0, 8) || '-')}</td>
               <td>${typeMap[f.type] || f.type}</td>
-              <td>${f.title || '-'}</td>
-              <td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(f.content || '').replace(/"/g, '&quot;')}">${f.content?.slice(0, 60) || '-'}</td>
+              <td>${escHtml(f.title || '-')}${gameBadge}</td>
+              <td style="max-width:250px;"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml((f.content || '').replace(/"/g, '&quot;'))}">${escHtml(f.content?.slice(0, 60) || '-')}</div>${gameContextHtml}</td>
               <td><span style="color:${statusColors[f.status] || '#6c757d'};font-weight:bold;">${statusMap[f.status] || f.status}</span></td>
               <td>👍 ${f.votes?.length || 0}</td>
               <td><button class="btn btn-xs" onclick="updateFeedbackStatus('${f.id}','${nextStatus}')">${nextLabel}</button></td>
@@ -5662,6 +5727,112 @@
           }
         })
         .catch(() => alert('网络错误'));
+    }
+
+    // ==================== 游戏内反馈（独立数据与处理流程） ====================
+    const GF_TYPE_LABELS = { bug: '🐛 缺陷', feature: '💡 建议', question: '❓ 疑问', other: '📝 其他' };
+    const GF_STATUS_LABELS = { pending: '待处理', processing: '处理中', resolved: '已处理', ignored: '已忽略' };
+    const GF_GAME_LABELS = {
+      gobang: '五子棋', go: '围棋', 'chinese-chess': '象棋', snake: '贪吃蛇', match3: '消消乐',
+      doudizhu: '斗地主', train3d: '3D 火车驾驶', survivors: '刷怪肉鸽', puzzle: '每日一题'
+    };
+
+    async function loadGameFeedbacks() {
+      const list = document.getElementById('gameFeedbackList');
+      const countEl = document.getElementById('gameFeedbackCount');
+      const statusFilter = document.getElementById('gf-status-filter')?.value || 'all';
+      const gameFilter = document.getElementById('gf-game-filter')?.value || 'all';
+      const token = localStorage.getItem('adminToken');
+      try {
+        const r = await fetch('/api/game-feedbacks', { headers: { 'Authorization': 'Bearer ' + token } });
+        const data = await r.json();
+        if (!data.success) throw new Error(data.message || '加载失败');
+        const all = Array.isArray(data.data) ? data.data : [];
+        if (countEl) countEl.textContent = `共 ${all.length} 条`;
+        const rows = all.filter(f => (statusFilter === 'all' || f.status === statusFilter)
+          && (gameFilter === 'all' || f.gameType === gameFilter));
+        if (!rows.length) {
+          list.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#6c757d;">暂无游戏内反馈</td></tr>';
+          return;
+        }
+        list.innerHTML = rows.map(f => {
+          const d = new Date(f.createdAt);
+          const time = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          const statusOptions = Object.entries(GF_STATUS_LABELS).map(([v, l]) =>
+            `<option value="${v}"${f.status === v ? ' selected' : ''}>${l}</option>`).join('');
+          const ctxJson = f.gameContext ? JSON.stringify(f.gameContext, null, 2) : '';
+          const ctxHtml = ctxJson
+            ? `<details><summary style="cursor:pointer;color:#63b3ed;font-size:12px;">展开对局数据（${ctxJson.length} 字符）</summary><pre style="margin:6px 0 0;max-height:220px;max-width:360px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.45;background:#0f172a;border:1px solid #334155;border-radius:6px;padding:6px;">${escapeHtml(ctxJson)}</pre></details>`
+            : '<span style="color:#6c757d;">-</span>';
+          const noteVal = escapeHtml(f.note || '');
+          const handled = f.handledAt ? `<div style="font-size:11px;color:#6c757d;margin-top:4px;">最近处理：${new Date(f.handledAt).toLocaleString('zh-CN', { hour12: false })}</div>` : '';
+          return `<tr>
+            <td style="white-space:nowrap;font-size:12px;">${time}</td>
+            <td>${escapeHtml(f.nickname || f.accountId || '-')}</td>
+            <td>${escapeHtml(GF_GAME_LABELS[f.gameType] || f.gameType || '-')}</td>
+            <td>${GF_TYPE_LABELS[f.type] || escapeHtml(f.type || '其他')}</td>
+            <td style="max-width:260px;">
+              <div style="font-weight:600;">${escapeHtml(f.title || '-')}</div>
+              <div style="white-space:pre-wrap;word-break:break-word;color:#cbd5e1;font-size:12px;margin-top:4px;">${escapeHtml(f.content || '')}</div>
+            </td>
+            <td style="max-width:320px;">${ctxHtml}</td>
+            <td>
+              <select onchange="updateGameFeedbackStatus('${f.id}', this.value)" style="padding:4px 6px;font-size:12px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;">
+                ${statusOptions}
+              </select>
+              ${handled}
+            </td>
+            <td style="min-width:220px;">
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="text" id="gf-note-${f.id}" value="${noteVal}" maxlength="200" placeholder="填写处理备注..."
+                  style="flex:1;min-width:120px;padding:5px 8px;font-size:12px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;">
+                <button class="btn btn-xs" onclick="saveGameFeedbackNote('${f.id}')">保存</button>
+              </div>
+            </td>
+          </tr>`;
+        }).join('');
+      } catch (err) {
+        if (countEl) countEl.textContent = '';
+        list.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#e53e3e;">加载失败：${escapeHtml(err.message || '网络错误')}</td></tr>`;
+      }
+    }
+
+    async function updateGameFeedbackStatus(id, status) {
+      const token = localStorage.getItem('adminToken');
+      try {
+        const r = await fetch(`/api/game-feedbacks/${encodeURIComponent(id)}/status`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ status })
+        });
+        const data = await r.json();
+        if (data.success) loadGameFeedbacks();
+        else alert(data.message || '操作失败');
+      } catch {
+        alert('网络错误');
+      }
+    }
+
+    async function saveGameFeedbackNote(id) {
+      const token = localStorage.getItem('adminToken');
+      const input = document.getElementById(`gf-note-${id}`);
+      const note = input ? input.value : '';
+      try {
+        const r = await fetch(`/api/game-feedbacks/${encodeURIComponent(id)}/status`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ note })
+        });
+        const data = await r.json();
+        if (data.success) {
+          alert('处理备注已保存');
+          loadGameFeedbacks();
+        } else {
+          alert(data.message || '保存失败');
+        }
+      } catch {
+        alert('网络错误');
+      }
     }
 
 

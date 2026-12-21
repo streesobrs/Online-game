@@ -560,6 +560,11 @@
   color: var(--theme-info-label-color, #718096);
 }
 
+.admin-badge--game {
+  background: rgba(128, 90, 213, 0.13);
+  color: #6b46c1;
+}
+
 /* ---- 对局行 ---- */
 .admin-game-row {
   display: flex;
@@ -652,6 +657,437 @@
   margin-top: 8px;
   font-size: 12px;
   color: var(--theme-tip-text-color, #718096);
+}
+
+/* ---- 游戏内反馈 · 调试面板 ---- */
+.gf-debug {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 10px;
+  background: var(--theme-panel-bg, #f8fafc);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gf-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gf-toolbar__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--theme-info-value-color, #2d3748);
+}
+
+.gf-toolbar__actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gf-section {
+  padding: 9px 10px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 8px;
+  background: var(--surface-hover, #fff);
+}
+
+.gf-section__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-info-label-color, #2b6cb0);
+  margin-bottom: 7px;
+}
+
+.gf-section__hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--theme-tip-text-color, #718096);
+}
+
+.gf-subtitle {
+  margin: 8px 0 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-info-value-color, #4a5568);
+}
+
+.gf-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gf-chip {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 18px;
+  max-width: 100%;
+}
+
+.gf-chip__label {
+  padding: 1px 6px;
+  background: var(--surface-hover, #eef2f7);
+  color: var(--theme-tip-text-color, #718096);
+  white-space: nowrap;
+}
+
+.gf-chip__value {
+  padding: 1px 6px;
+  background: var(--theme-panel-bg, #fff);
+  color: var(--theme-info-value-color, #2d3748);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  word-break: break-all;
+}
+
+.gf-note {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--theme-info-content-color, #4a5568);
+  word-break: break-word;
+}
+
+.gf-empty-note {
+  font-size: 12px;
+  color: var(--theme-tip-text-color, #718096);
+}
+
+/* 棋盘 */
+.gf-board {
+  display: inline-grid;
+  gap: 1px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #d9b382;
+  border: 1px solid #b98e55;
+  max-width: 100%;
+  overflow: auto;
+}
+
+.gf-board__cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #e8cba2;
+  position: relative;
+  box-sizing: border-box;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  border-radius: 2px;
+}
+
+.gf-board__cell--chess-empty {
+  background: #e8cba2;
+}
+
+.gf-board__cell--black::after,
+.gf-board__cell--white::after {
+  content: '';
+  width: 78%;
+  height: 78%;
+  border-radius: 50%;
+  display: block;
+}
+
+.gf-board__cell--black::after {
+  background: #1f2937;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.gf-board__cell--white::after {
+  background: #f8fafc;
+  box-shadow: inset 0 0 0 1px #94a3b8;
+}
+
+.gf-board--chinese-chess .gf-board__cell {
+  background: #f0d9b5;
+  color: #2d3748;
+}
+
+.gf-board--chinese-chess .gf-board__cell--red {
+  color: #c53030;
+}
+
+.gf-board--chinese-chess .gf-board__cell--black {
+  color: #1a202c;
+}
+
+.gf-board--chinese-chess .gf-board__cell--black::after,
+.gf-board--chinese-chess .gf-board__cell--white::after {
+  display: none;
+}
+
+.gf-board__cell--last {
+  outline: 2px solid #ef4444;
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+/* 斗地主 */
+.gf-players {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gf-player-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--theme-info-content-color, #4a5568);
+}
+
+.gf-player-name {
+  font-weight: 600;
+}
+
+.gf-player-tags {
+  font-size: 11px;
+  color: var(--theme-tip-text-color, #718096);
+}
+
+.gf-player-count {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.gf-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gf-card {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 34px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1a202c;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+/* 消消乐棋盘 */
+.gf-m3-board {
+  display: inline-grid;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--theme-border-color, #e2e8f0);
+}
+
+.gf-m3-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #fff;
+  line-height: 1;
+}
+
+.gf-m3-cell--empty {
+  background: transparent !important;
+}
+
+.gf-m3-cell--blocker {
+  box-shadow: inset 0 0 0 3px #475569;
+}
+
+.gf-m3-cell--special {
+  box-shadow: inset 0 0 0 2px #fff, 0 0 0 1px #facc15;
+}
+
+/* 时间线 */
+.gf-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.gf-timeline__item {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--surface-hover, #f8fafc);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gf-timeline__idx {
+  flex: 0 0 auto;
+  min-width: 28px;
+  color: var(--theme-tip-text-color, #718096);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.gf-timeline__time {
+  flex: 0 0 auto;
+  color: var(--theme-tip-text-color, #94a3b8);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.gf-timeline__actor {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(66, 153, 225, 0.14);
+  color: #2b6cb0;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.gf-timeline__text {
+  color: var(--theme-info-value-color, #2d3748);
+  word-break: break-word;
+}
+
+/* 原始数据 */
+.gf-raw summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--theme-info-label-color, #2b6cb0);
+  user-select: none;
+}
+
+.gf-raw__pre,
+.gf-pre {
+  margin: 6px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--surface-hover, #0f172a);
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--theme-info-content-color, #334155);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.gf-pre--inline {
+  margin-top: 4px;
+}
+
+.admin-feedback__handle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.admin-feedback__note-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.admin-feedback__ctx {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 8px;
+  background: var(--surface-hover, #f6f8fb);
+}
+
+.admin-feedback__ctx-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.admin-feedback__ctx-tag {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--theme-panel-bg, #fff);
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--theme-info-content-color, #4a5568);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-feedback__ctx-details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--theme-info-label-color, #2b6cb0);
+  user-select: none;
+  list-style: none;
+}
+
+.admin-feedback__ctx-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-feedback__ctx-copy {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: #2b6cb0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.admin-feedback__ctx-copy:hover {
+  text-decoration: underline;
+}
+
+.admin-feedback__ctx-pre {
+  margin: 7px 0 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--theme-panel-bg, #fff);
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--theme-info-content-color, #4a5568);
 }
 
 .admin-select--sm {

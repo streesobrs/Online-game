@@ -382,6 +382,9 @@ let codexSynced = false;
 /** 缓存的 cleanup 函数（切换游戏/页面时清理旧对局） */
 let currentCleanup = null;
 
+/** 上一次大厅视图的 cleanup（同路由重复进入时先释放旧视图的 socket 监听） */
+let activeViewCleanup = null;
+
 /** 面板级订阅（成就 / 道具 / 图鉴），切换游戏或离开大厅时统一退订 */
 let panelCleanups = [];
 
@@ -408,6 +411,7 @@ function runCleanup() {
  */
 export function renderGames(container) {
   runCleanup();
+  if (typeof activeViewCleanup === 'function') activeViewCleanup({ keepDom: true });
 
   // 每次进入大厅都重新拉成就 / 背包：上一局可能刚解锁成就，商城也可能刚买过道具
   achievementCache = null;
@@ -1300,7 +1304,7 @@ export function renderGames(container) {
     renderMain();
   };
   const onDdzMatchSuccess = () => {
-    if (state.selectedGame !== 'doudizhu') return;
+    if (!state.isMatching || state.selectedGame !== 'doudizhu') return;
     state.isMatching = false;
     state.ddzQueued = null;
     state.ddzEarlyPending = false;
@@ -1488,7 +1492,11 @@ export function renderGames(container) {
   const unregisterLobbyShortcut = registerScopeHandler('games', runLobbyShortcut);
 
   // ---- 清理 ----
-  return () => {
+  let disposed = false;
+  const cleanup = ({ keepDom = false } = {}) => {
+    if (disposed) return;
+    disposed = true;
+    offViewRoute();
     // 离开大厅时取消斗地主排队，避免服务端把已经离开的玩家拉进牌桌
     if (state.isMatching && state.selectedGame === 'doudizhu') {
       emit('ddz_cancel_match');
@@ -1511,8 +1519,15 @@ export function renderGames(container) {
     socket.off('ddz_cancelled', onDdzCancelled);
     socket.off('ddz_error', onDdzError);
     runCleanup();
-    container.innerHTML = '';
+    if (activeViewCleanup === cleanup) activeViewCleanup = null;
+    if (!keepDom) container.innerHTML = '';
   };
+  activeViewCleanup = cleanup;
+  // 主路由不会调用视图返回的 cleanup：离开大厅时自行释放，避免 socket 监听残留
+  const offViewRoute = eventBus.on('route:change', (id) => {
+    if (id !== 'games') cleanup({ keepDom: true });
+  });
+  return cleanup;
 }
 
 /**

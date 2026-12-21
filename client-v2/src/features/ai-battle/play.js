@@ -28,6 +28,7 @@ import { sfx } from '../../core/sfx.js';
 import { showRules } from '../../games/rules-dialog.js';
 import { bindGameKeys } from '../../games/game-keys.js';
 import { createMoveLog, exportGameData } from '../../games/move-log.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 import {
   createInfoTags, createLatencyProbe, createStatsPanel, createPauseController,
 } from '../../games/game-hud.js';
@@ -702,10 +703,31 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
   updateTimer();
   timerHandle = setInterval(updateTimer, 1000);
 
+  const GAME_NAME = { gobang: '五子棋', go: '围棋', 'chinese-chess': '中国象棋' };
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType,
+    gameName: `${GAME_NAME[gameType] || gameType}（AI 对战）`,
+    mode: 'ai',
+    difficulty,
+    myTurn,
+    gameOver,
+    resultSent,
+    paused,
+    elapsedSec: Math.floor((Date.now() - startTime - (pauseCtrl ? pauseCtrl.getPausedMs() : 0)) / 1000),
+    myLastMove,
+    aiLastMove,
+    selected,
+    board: board ? board.board : null,
+    actions: moveLog.getEntries(),
+    lastOwnMove,
+    lastUndoMove,
+  }));
+
   activeBattle = {
     container,
     gameType,
     cleanup() {
+      disposeFeedback();
       if (stateSyncOff) { stateSyncOff(); stateSyncOff = null; }
       if (stateSyncTimer) clearTimeout(stateSyncTimer);
       offs.forEach((off) => off());

@@ -24,6 +24,7 @@ import { sfx } from '../../core/sfx.js';
 import { showRules } from '../rules-dialog.js';
 import { bindGameKeys } from '../game-keys.js';
 import { createMoveLog, exportGameData } from '../move-log.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 import {
   createInfoTags, createLatencyProbe, createStatsPanel, createPauseController,
 } from '../game-hud.js';
@@ -726,6 +727,25 @@ export function startMatch(container, matchData) {
   updateTimer();
   timerHandle = setInterval(updateTimer, 1000);
 
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'chinese-chess',
+    gameName: '中国象棋（联机）',
+    mode: 'online',
+    gameId,
+    myColor: me === RED ? 'red' : 'black',
+    opponentId,
+    opponentName: opponentNickname || opponentName || '',
+    turn: turn === RED ? 'red' : 'black',
+    gameOver,
+    paused,
+    elapsedSec: Math.floor((Date.now() - gameStart - (pauseCtrl ? pauseCtrl.getPausedMs() : 0)) / 1000),
+    selected,
+    board: board.board,
+    actions: moveLog.getEntries(),
+    lastOwnMove,
+    lastUndoMove,
+  }));
+
   activeMatch = {
     container,
     board,
@@ -734,6 +754,7 @@ export function startMatch(container, matchData) {
     me,
     get gameOver() { return gameOver; },
     cleanup() {
+      disposeFeedback();
       if (stateSyncOff) { stateSyncOff(); stateSyncOff = null; }
       if (stateSyncTimer) clearTimeout(stateSyncTimer);
       offs.forEach((off) => off());

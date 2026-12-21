@@ -16,6 +16,7 @@
  * - 玩家掉线后座位保留并由 AI 代打，重连可恢复；支持手动托管/取消托管
  */
 const dataStore = require('../utils/dataStore');
+const DdzEconomyManager = require('./DdzEconomyManager');
 
 const AI_FILL_DELAY = 6000; // 匹配等待 6 秒后 AI 补位
 const AI_BID_DELAY = 1200;  // AI 叫分思考时间
@@ -51,8 +52,8 @@ function getSeatDifficulty(room, seat) {
 
 function aiBidWant(hand, highestBid, difficulty) {
   const strength = aiBidScore(hand);
-  const thresholds = difficulty === 'easy' ? [1, 3, 5]
-    : difficulty === 'hard' ? [4, 6, 8] : [3, 5, 7];
+  const thresholds = difficulty === 'easy' ? [2.5, 4.5, 6.5]
+    : difficulty === 'hard' ? [3.5, 5.5, 7.5] : [3, 5, 7];
   let want = 0;
   if (strength >= thresholds[2]) want = 3;
   else if (strength >= thresholds[1]) want = 2;
@@ -343,89 +344,473 @@ function generatePlays(hand) {
   return plays;
 }
 
-function aiBidScore(hand) {
-  let score = 0;
+/** 把牌按点数计数（rank -> 张数） */
+function cardsByRank(cards) {
   const counts = new Map();
-  hand.forEach((c) => counts.set(c.rank, (counts.get(c.rank) || 0) + 1));
-  if (counts.has(17)) score += 4;
-  if (counts.has(16)) score += 3;
+  (cards || []).forEach((c) => {
+    counts.set(c.rank, (counts.get(c.rank) || 0) + 1);
+  });
+  return counts;
+}
+
+/** 估算手牌控制力：大牌、炸弹、王炸越多越强 */
+function computeControls(hand) {
+  const counts = cardsByRank(hand);
+  let controls = 0;
+  controls += (counts.get(17) || 0) * 1.4;
+  controls += (counts.get(16) || 0) * 1.1;
+  controls += (counts.get(15) || 0) * 0.9;
+  controls += (counts.get(14) || 0) * 0.35;
+  controls += (counts.get(13) || 0) * 0.15;
+  for (let r = 3; r <= 15; r += 1) {
+    if ((counts.get(r) || 0) >= 4) controls += 1.6;
+  }
+  if ((counts.get(16) || 0) > 0 && (counts.get(17) || 0) > 0) controls += 0.8;
+  return controls;
+}
+
+/** 在 3~A 中找出满足条件的最大连续段（用于飞机/连对/顺子拆牌） */
+function findMaximalRuns(counts, minCount, minLen) {
+  const runs = [];
+  let start = null;
+  for (let r = 3; r <= 15; r += 1) {
+    const ok = r <= 14 && (counts.get(r) || 0) >= minCount;
+    if (ok) {
+      if (start === null) start = r;
+    } else if (start !== null) {
+      const len = r - start;
+      if (len >= minLen) runs.push({ start, len });
+      start = null;
+    }
+  }
+  return runs;
+}
+
+/** 按指定顺序贪心拆牌，返回最少需要几手才能打完（估算手牌结构） */
+function decomposeCounts(baseCounts, order) {
+  const counts = new Map(baseCounts);
+  let planes = 0;
+  let pairChains = 0;
+  let straights = 0;
+  let wingSlots = 0;
+
+  const consume = (run, perRank) => {
+    for (let r = run.start; r < run.start + run.len; r += 1) {
+      counts.set(r, (counts.get(r) || 0) - perRank);
+    }
+  };
+
+  order.forEach((kind) => {
+    if (kind === 'plane') {
+      findMaximalRuns(counts, 3, 2).forEach((run) => {
+        consume(run, 3);
+        planes += 1;
+        wingSlots += run.len;
+      });
+    } else if (kind === 'pairChain') {
+      findMaximalRuns(counts, 2, 3).forEach((run) => {
+        consume(run, 2);
+        pairChains += 1;
+      });
+    } else if (kind === 'straight') {
+      findMaximalRuns(counts, 1, 5).forEach((run) => {
+        consume(run, 1);
+        straights += 1;
+      });
+    }
+  });
+
+  let triples = 0;
+  let pairs = 0;
+  let singles = 0;
+  for (let r = 3; r <= 17; r += 1) {
+    let c = counts.get(r) || 0;
+    while (c >= 3) {
+      triples += 1;
+      wingSlots += 1;
+      c -= 3;
+    }
+    while (c >= 2) {
+      pairs += 1;
+      c -= 2;
+    }
+    if (c === 1) singles += 1;
+  }
+  // 三张 / 飞机可以带掉单张或对子当翅膀，不额外增加手数
+  const attached = Math.min(wingSlots, singles + pairs);
+  return {
+    moves: planes + pairChains + straights + triples + (singles + pairs - attached),
+    planes,
+    pairChains,
+    straights,
+    triples,
+    pairs,
+    singles,
+  };
+}
+
+const DECOMPOSE_ORDERS = [
+  ['plane', 'pairChain', 'straight'],
+  ['plane', 'straight', 'pairChain'],
+  ['pairChain', 'plane', 'straight'],
+  ['straight', 'pairChain', 'plane'],
+];
+
+/**
+ * 手牌结构分析
+ * @returns {{moves:number, controls:number, bombs:number, rocket:boolean}}
+ */
+function analyzeHand(hand) {
+  if (!hand || !hand.length) {
+    return { moves: 0, controls: 0, bombs: 0, rocket: false };
+  }
+  const counts = cardsByRank(hand);
+  const rocket = (counts.get(16) || 0) > 0 && (counts.get(17) || 0) > 0;
+  if (rocket) {
+    counts.set(16, (counts.get(16) || 0) - 1);
+    counts.set(17, (counts.get(17) || 0) - 1);
+  }
+  let bombs = 0;
+  for (let r = 3; r <= 15; r += 1) {
+    if ((counts.get(r) || 0) >= 4) {
+      bombs += 1;
+      counts.set(r, (counts.get(r) || 0) - 4);
+    }
+  }
+  let best = null;
+  DECOMPOSE_ORDERS.forEach((order) => {
+    const result = decomposeCounts(counts, order);
+    if (!best || result.moves < best.moves) best = result;
+  });
+  return {
+    moves: bombs + (rocket ? 1 : 0) + best.moves,
+    controls: computeControls(hand),
+    bombs,
+    rocket,
+  };
+}
+
+/** 统计场上还未出现的牌（自己手牌 + 已出牌之外的所有牌） */
+function getUnseenCounts(room, seat) {
+  const counts = new Map();
+  for (let r = 3; r <= 15; r += 1) counts.set(r, 4);
+  counts.set(16, 1);
+  counts.set(17, 1);
+  const remove = (cards) => {
+    (cards || []).forEach((c) => {
+      if (counts.has(c.rank)) counts.set(c.rank, Math.max(0, counts.get(c.rank) - 1));
+    });
+  };
+  remove(room.hands?.[seat]);
+  remove(room.playedCards);
+  return counts;
+}
+
+function countHigherUnseen(unseen, rank) {
+  let total = 0;
+  for (let r = rank + 1; r <= 17; r += 1) total += unseen.get(r) || 0;
+  return total;
+}
+
+function isBombPlay(combo) {
+  return !!combo && (combo.type === 'bomb' || combo.type === 'rocket');
+}
+
+function remainingHand(hand, play) {
+  const ids = new Set(play.cards.map((c) => c.id));
+  return hand.filter((c) => !ids.has(c.id));
+}
+
+/** 出牌是否拆掉了手里的炸弹 / 王炸 */
+function breaksBomb(hand, play) {
+  const before = cardsByRank(hand);
+  const used = cardsByRank(play.cards);
+  for (const [rank, count] of used) {
+    if ((before.get(rank) || 0) === 4 && count < 4) return true;
+  }
+  return false;
+}
+
+function breaksRocket(hand, play) {
+  const before = cardsByRank(hand);
+  if (!((before.get(16) || 0) > 0 && (before.get(17) || 0) > 0)) return false;
+  const used = cardsByRank(play.cards);
+  const used16 = used.get(16) || 0;
+  const used17 = used.get(17) || 0;
+  return (used16 > 0 || used17 > 0) && !(used16 > 0 && used17 > 0);
+}
+
+/** 炸弹/王炸是否确定无人能压（王炸必然最大；炸弹需看未出现的更大炸弹与王炸） */
+function isUnbeatableBomb(combo, unseen) {
+  if (!combo) return false;
+  if (combo.type === 'rocket') return true;
+  if (combo.type !== 'bomb') return false;
+  for (let r = combo.rank + 1; r <= 15; r += 1) {
+    if ((unseen.get(r) || 0) >= 4) return false;
+  }
+  if ((unseen.get(16) || 0) > 0 && (unseen.get(17) || 0) > 0) return false;
+  return true;
+}
+
+/**
+ * 对手只剩 2 张时，对方能否用这两张直接压过当前牌型并走完：
+ * - 对手持有王炸：可压任何非王炸牌型
+ * - 牌型为对子：对手持有更大的对子
+ */
+function opponentCanFinishWithTwoCards(combo, unseen) {
+  if (!combo) return false;
+  if (combo.type === 'rocket') return false;
+  const unseenRocket = (unseen.get(16) || 0) > 0 && (unseen.get(17) || 0) > 0;
+  if (unseenRocket) return true;
+  if (combo.type === 'pair') {
+    for (let r = combo.rank + 1; r <= 15; r += 1) {
+      if ((unseen.get(r) || 0) >= 2) return true;
+    }
+  }
+  return false;
+}
+
+function getOpponentSeats(room, seat) {
+  if (seat === room.landlordSeat) {
+    return [0, 1, 2].filter((i) => i !== seat);
+  }
+  return room.landlordSeat >= 0 ? [room.landlordSeat] : [];
+}
+
+function getTeammateSeat(room, seat) {
+  if (seat === room.landlordSeat) return null;
+  return [0, 1, 2].find((i) => i !== seat && i !== room.landlordSeat);
+}
+
+function aiBidScore(hand) {
+  const info = analyzeHand(hand);
+  const counts = cardsByRank(hand);
+  let score = 0;
+  if ((counts.get(17) || 0) > 0) score += 4;
+  if ((counts.get(16) || 0) > 0) score += 3;
   score += (counts.get(15) || 0) * 1.5;
   score += (counts.get(14) || 0) * 0.6;
-  for (const [, count] of counts) {
-    if (count === 4) score += 3;
+  score += info.bombs * 3;
+  // 手牌结构越整齐（估算手数越少）越值得叫分
+  score += Math.max(0, 8 - info.moves) * 0.7;
+  score -= Math.max(0, info.moves - 9) * 0.4;
+  return score;
+}
+
+/** 先手出牌评分 */
+function scoreLead(room, seat, hand, play, before, difficulty, ctx) {
+  const { unseen, minOppCards, teammate } = ctx;
+  const remaining = remainingHand(hand, play);
+  const after = analyzeHand(remaining);
+
+  let score = -after.moves * 12;
+  score -= Math.max(0, before.controls - after.controls) * 2.5;
+  score += play.cards.length * 0.4;
+  if (!isBombPlay(play.combo)) score -= play.combo.rank * 0.15;
+  if (breaksBomb(hand, play)) score -= 9;
+  if (breaksRocket(hand, play)) score -= 9;
+  // 出完这手后只剩一手牌：若这手是确定无人能压的炸弹/王炸，先甩出去保住牌权，
+  // 下一手直接把剩下的一手牌走完（稳赢），不应因为“留着炸弹”而扣分。
+  const unbeatableBombFinish = after.moves <= 1
+    && isBombPlay(play.combo)
+    && isUnbeatableBomb(play.combo, unseen);
+  if (unbeatableBombFinish) {
+    score += 36;
+  } else if (isBombPlay(play.combo)) {
+    // 先手不轻易交炸弹/王炸，除非对手快走完
+    score -= minOppCards <= 2 ? 4 : 26;
+  }
+
+  // 对手只剩 1 张：避免出小单张送对手走完；必须出单张时优先出最大的
+  if (minOppCards === 1) {
+    if (play.combo.type === 'single') {
+      if (countHigherUnseen(unseen, play.combo.rank) > 0) {
+        score += -12 + play.combo.rank * 0.75;
+      } else {
+        score += 4;
+      }
+    } else {
+      score += 2;
+    }
+  } else if (minOppCards === 2) {
+    // 对手只剩 2 张时，出对子/能被王炸或更大对子压的牌会直接送对手走完
+    if (opponentCanFinishWithTwoCards(play.combo, unseen)) score -= 30;
+  }
+
+  // 队友只剩 1 张且下家就是队友：优先出小单张给队友喂牌
+  if (teammate !== null && (room.hands[teammate] || []).length === 1) {
+    if (nextSeat(seat) === teammate && play.combo.type === 'single') {
+      score += (15 - play.combo.rank) * 0.6;
+    }
+  }
+
+  // 困难 AI：会记牌，单张已无更大牌可压时更适合先手；出完后还能留住控制牌也更优
+  if (difficulty === 'hard') {
+    if (play.combo.type === 'single' && countHigherUnseen(unseen, play.combo.rank) === 0) {
+      score += 3;
+    }
+    if (after.moves <= 1 && after.controls >= 0.8) score += 3;
   }
   return score;
 }
 
+/** 跟牌候选评分（越高越优） */
+function evaluateBeater(room, seat, hand, play, before) {
+  const remaining = remainingHand(hand, play);
+  const after = analyzeHand(remaining);
+  const progress = before.moves - after.moves;
+  const controlLoss = Math.max(0, before.controls - after.controls);
+  let score = progress * 14 - controlLoss * 5;
+  score -= play.combo.rank * 0.18;
+  if (breaksBomb(hand, play)) score -= 11;
+  if (breaksRocket(hand, play)) score -= 11;
+  if (after.moves <= 1 && controlLoss <= 0.5) score += 2;
+  return { play, after, progress, controlLoss, score };
+}
+
+/** 先手决策 */
+function chooseLead(room, seat, hand, plays, difficulty) {
+  const normal = plays.filter((p) => !isBombPlay(p.combo));
+  if (!normal.length) {
+    const pick = plays.slice().sort((a, b) => a.combo.rank - b.combo.rank)[0];
+    return pick ? pick.cards : [hand[0]];
+  }
+  if (difficulty === 'easy') {
+    // 简单 AI：偏爱先甩小牌，随机性大
+    const small = normal.filter((p) => p.cards.length <= 2);
+    const pool = small.length ? small : normal;
+    return pool[Math.floor(Math.random() * pool.length)].cards;
+  }
+  const before = analyzeHand(hand);
+  const opponents = getOpponentSeats(room, seat);
+  const minOppCards = opponents.length
+    ? Math.min(...opponents.map((i) => (room.hands[i] || []).length))
+    : 99;
+  const ctx = {
+    unseen: getUnseenCounts(room, seat),
+    minOppCards,
+    teammate: getTeammateSeat(room, seat),
+  };
+  let best = null;
+  plays.forEach((play) => {
+    const score = scoreLead(room, seat, hand, play, before, difficulty, ctx);
+    if (!best || score > best.score) best = { play, score };
+  });
+  return best ? best.play.cards : normal[0].cards;
+}
+
 /**
- * AI 出牌决策
+ * 接牌是否不影响自己后续出牌：不增加手数、不拆炸弹/王炸。
+ * 控制牌损失只影响候选排序（evaluateBeater 已扣分），不再作为一票否决：
+ * 例如手里 2 2 A A A，接单牌打出 2 后仍剩 三带一（手数不变），应当接牌拿回出牌权。
+ */
+function isSafeFollow(hand, option, before) {
+  return option.after.moves <= before.moves
+    && !breaksBomb(hand, option.play)
+    && !breaksRocket(hand, option.play);
+}
+
+/** 队友出牌时的跟牌决策：不影响自己后续出牌就接，避免刻意过牌 */
+function chooseTeammateFollow(room, seat, hand, normalBeaters, before, difficulty) {
+  if (!normalBeaters.length) return null;
+  if (difficulty === 'easy' && Math.random() < 0.25) return null;
+  const landlordCards = (room.hands[room.landlordSeat] || []).length;
+  const urgent = landlordCards <= 2 || hand.length <= 2;
+  const options = normalBeaters
+    .map((play) => evaluateBeater(room, seat, hand, play, before))
+    .sort((a, b) => b.score - a.score);
+  if (urgent) return options[0] ? options[0].play.cards : null;
+  const safe = options.find((o) => isSafeFollow(hand, o, before));
+  return safe ? safe.play.cards : null;
+}
+
+/** 只剩炸弹/王炸可压时的决策 */
+function chooseBombFollow(room, seat, hand, last, bombBeaters, difficulty, opponentThreat) {
+  if (!bombBeaters.length) return null;
+  if (difficulty === 'easy' && Math.random() < 0.4) return null;
+  const options = bombBeaters.map((play) => ({
+    play,
+    after: analyzeHand(remainingHand(hand, play)),
+  })).sort((a, b) => {
+    const rankDiff = a.after.moves - b.after.moves;
+    if (rankDiff !== 0) return rankDiff;
+    const aRocket = a.play.combo.type === 'rocket' ? 1 : 0;
+    const bRocket = b.play.combo.type === 'rocket' ? 1 : 0;
+    return aRocket - bRocket || a.play.combo.rank - b.play.combo.rank;
+  });
+  const best = options[0];
+  const lastWasBomb = last.combo.type === 'bomb' || last.combo.type === 'rocket';
+  const selfCanFinishSoon = best.after.moves <= 1;
+  const shouldUse = opponentThreat || selfCanFinishSoon || hand.length <= 4
+    || (lastWasBomb && hand.length <= 6);
+  if (!shouldUse) return null;
+  return best.play.cards;
+}
+
+/**
+ * AI 出牌决策（同时用于 AI 座位与玩家托管）
  * @returns {Array<Object>|null} 要出的牌，null 表示不出
  */
 function aiChoosePlay(room, seat) {
-  const hand = room.hands[seat];
+  const hand = room.hands[seat] || [];
+  if (!hand.length) return null;
   const plays = generatePlays(hand);
   const last = room.lastPlay;
   const difficulty = getSeatDifficulty(room, seat);
 
+  // 能一手走完直接走（地主先出完或任一农民先出完都直接获胜）
   const finish = plays.find((p) => p.cards.length === hand.length
     && (!last || beats(p.combo, last.combo)));
   if (finish) return finish.cards;
 
-  if (!last) {
-    const normal = plays.filter((p) => p.combo.type !== 'bomb' && p.combo.type !== 'rocket');
-    if (!normal.length) {
-      const pick = plays.slice().sort((a, b) => a.combo.rank - b.combo.rank)[0];
-      return pick ? pick.cards : [hand[0]];
-    }
-    if (difficulty === 'easy') {
-      // 简单 AI：偏爱先甩小牌，偶尔拆牌乱出
-      const small = normal.filter((p) => p.cards.length <= 2);
-      const pool = small.length ? small : normal;
-      return pool[Math.floor(Math.random() * pool.length)].cards;
-    }
-    normal.sort((a, b) => b.cards.length - a.cards.length || a.combo.rank - b.combo.rank);
-    return normal[0].cards;
-  }
+  if (!last) return chooseLead(room, seat, hand, plays, difficulty);
 
   const iAmFarmer = seat !== room.landlordSeat;
   const lastIsFarmer = last.seat !== room.landlordSeat;
-  // 农民一般不压自己的队友；但地主只剩 1~2 张且能接住队友的牌时，用普通牌顶住，防止地主顺过
-  if (iAmFarmer && lastIsFarmer) {
-    if (difficulty === 'easy') return null;
-    const landlordCards = room.hands[room.landlordSeat].length;
-    const landlordCanFinish = (landlordCards === 1 && last.cards.length === 1) || landlordCards === 2;
-    if (!landlordCanFinish) return null;
-  }
+  const isTeammate = iAmFarmer && lastIsFarmer;
+  const opponents = getOpponentSeats(room, seat);
+  const minOppCards = opponents.length
+    ? Math.min(...opponents.map((i) => (room.hands[i] || []).length))
+    : 99;
+  const opponentThreat = minOppCards <= 2;
+  const before = analyzeHand(hand);
 
   const beaters = plays.filter((p) => beats(p.combo, last.combo));
   if (!beaters.length) return null;
+  const normalBeaters = beaters.filter((p) => !isBombPlay(p.combo));
+  const bombBeaters = beaters.filter((p) => isBombPlay(p.combo));
 
-  const normals = beaters
-    .filter((p) => p.combo.type !== 'bomb' && p.combo.type !== 'rocket')
-    .sort((a, b) => a.combo.rank - b.combo.rank || a.cards.length - b.cards.length);
-  if (normals.length) {
+  if (isTeammate) {
+    return chooseTeammateFollow(room, seat, hand, normalBeaters, before, difficulty);
+  }
+
+  if (normalBeaters.length) {
     if (difficulty === 'easy') {
-      // 简单 AI：有一定概率犹豫不出，出牌也会在候选里随机
       if (Math.random() < 0.3) return null;
-      const pool = normals.slice(0, Math.min(3, normals.length));
+      const sorted = normalBeaters.slice().sort((a, b) => a.combo.rank - b.combo.rank
+        || a.cards.length - b.cards.length);
+      const pool = sorted.slice(0, Math.min(3, sorted.length));
       return pool[Math.floor(Math.random() * pool.length)].cards;
     }
-    return normals[0].cards;
+    const options = normalBeaters
+      .map((play) => evaluateBeater(room, seat, hand, play, before))
+      .sort((a, b) => b.score - a.score);
+    if (!options.length) return null;
+    if (opponentThreat) return options[0].play.cards;
+    // 优先选不影响自己后续出牌的接法；没有无损接法时只在能推进手数时接
+    const safe = options.find((o) => isSafeFollow(hand, o, before));
+    if (safe) return safe.play.cards;
+    const best = options[0];
+    if (best.progress > 0) return best.play.cards;
+    // 普通接法都不合适时，再评估炸弹/王炸（如 王炸+单牌 压单牌后只剩一手，稳赢）
+    if (bombBeaters.length) {
+      return chooseBombFollow(room, seat, hand, last, bombBeaters, difficulty, opponentThreat);
+    }
+    return null;
   }
 
-  // 不炸队友
-  if (iAmFarmer && lastIsFarmer) return null;
-
-  // 只剩炸弹/王炸：对手快出完、或对方出了炸弹/王炸时才用
-  const opponentSeats = iAmFarmer
-    ? [room.landlordSeat]
-    : [0, 1, 2].filter((i) => i !== seat);
-  const opponentLow = opponentSeats.some((i) => (room.hands[i] || []).length <= (difficulty === 'easy' ? 1 : 2));
-  if (opponentLow || last.combo.type === 'bomb' || last.combo.type === 'rocket') {
-    if (difficulty === 'easy' && Math.random() < 0.4) return null;
-    return beaters.sort((a, b) => a.combo.rank - b.combo.rank)[0].cards;
-  }
-  return null;
+  // 只剩炸弹/王炸：不炸队友，仅在关键局面使用
+  return chooseBombFollow(room, seat, hand, last, bombBeaters, difficulty, opponentThreat);
 }
 
 /** 给当前玩家生成候选提示（由小到大，优先非炸弹） */
@@ -474,6 +859,7 @@ class DouDiZhuManager {
     this.accountRoom = new Map();
     this.socketAccount = new Map();
     this.roomSeq = 0;
+    this.economy = DdzEconomyManager;
 
     this.timer = setInterval(() => this.tick(), 1000);
     if (this.timer.unref) this.timer.unref();
@@ -489,6 +875,8 @@ class DouDiZhuManager {
     socket.on('ddz_play', (data) => this.handlePlay(socket, data));
     socket.on('ddz_pass', () => this.handlePass(socket));
     socket.on('ddz_set_trustee', (data) => this.handleSetTrustee(socket, data));
+    socket.on('ddz_economy_request', () => this.handleEconomyRequest(socket));
+    socket.on('ddz_economy_claim', () => this.handleEconomyClaim(socket));
     socket.on('ddz_leave', () => this.handleLeave(socket));
     socket.on('disconnect', () => this.handleSocketClose(socket));
   }
@@ -543,11 +931,16 @@ class DouDiZhuManager {
 
   // ==================== 匹配 ====================
 
-  handleMatchRequest(socket) {
+  async handleMatchRequest(socket) {
     const user = this.resolveAccount(socket);
     if (!user) {
       this.fail(socket, '请先登录');
       return;
+    }
+    await this.economy.preload(user.accountId);
+    const subsidy = this.economy.ensureSubsidy(user.accountId);
+    if (subsidy) {
+      this.sendEconomy(socket, user.accountId, { message: `余额不足，已发放救济补助 +${subsidy.amount} 筹码` });
     }
 
     const existing = this.getRoomByAccount(user.accountId);
@@ -579,11 +972,16 @@ class DouDiZhuManager {
    * 提前开始：队列中只有自己时，立即创建「1 真人 + 2 AI」房间开局。
    * 正常流程要等 6 秒由 AI 补位，这里只是给玩家一个可选的加速入口。
    */
-  handleStartEarly(socket) {
+  async handleStartEarly(socket) {
     const user = this.resolveAccount(socket);
     if (!user) {
       this.fail(socket, '请先登录');
       return;
+    }
+    await this.economy.preload(user.accountId);
+    const subsidy = this.economy.ensureSubsidy(user.accountId);
+    if (subsidy) {
+      this.sendEconomy(socket, user.accountId, { message: `余额不足，已发放救济补助 +${subsidy.amount} 筹码` });
     }
 
     const existing = this.getRoomByAccount(user.accountId);
@@ -636,6 +1034,36 @@ class DouDiZhuManager {
       this.broadcastQueue();
     }
     this.send(socket, 'ddz_cancelled', {});
+  }
+
+  // ==================== 独立经济（筹码） ====================
+
+  sendEconomy(socket, accountId, extra = {}) {
+    if (!socket || !accountId) return;
+    this.send(socket, 'ddz_economy', {
+      success: true,
+      wallet: this.economy.getSnapshot(accountId),
+      ...extra,
+    });
+  }
+
+  async handleEconomyRequest(socket) {
+    const user = this.resolveAccount(socket);
+    if (!user) return;
+    await this.economy.preload(user.accountId);
+    this.sendEconomy(socket, user.accountId);
+  }
+
+  async handleEconomyClaim(socket) {
+    const user = this.resolveAccount(socket);
+    if (!user) return;
+    const result = await this.economy.claimDaily(user.accountId);
+    this.send(socket, 'ddz_economy', {
+      success: !!result.success,
+      message: result.message || '',
+      amount: result.amount || 0,
+      wallet: result.wallet || this.economy.getSnapshot(user.accountId),
+    });
   }
 
   touchTurn(room) {
@@ -792,9 +1220,10 @@ class DouDiZhuManager {
 
   // ==================== 状态同步 ====================
 
-  handleStateRequest(socket) {
+  async handleStateRequest(socket) {
     const user = this.resolveAccount(socket);
     if (!user) return;
+    await this.economy.preload(user.accountId);
     const room = this.getRoomByAccount(user.accountId);
     if (room) {
       const seat = room.seats.findIndex((s) => s.accountId === user.accountId);
@@ -827,6 +1256,7 @@ class DouDiZhuManager {
       trustee: !!s.trustee,
       cards: room.hands[index].length,
       landlord: index === room.landlordSeat,
+      beans: s.isAI ? null : this.economy.getCachedBeans(s.accountId),
     }));
     const yourTurn = room.phase !== 'ended' && room.currentSeat === seat;
     const selfSeat = room.seats[seat];
@@ -863,6 +1293,7 @@ class DouDiZhuManager {
       turnRemainingMs: room.turnDeadline ? Math.max(0, room.turnDeadline - Date.now()) : 0,
       winnerSeat: room.winnerSeat,
       landlordWin: room.landlordWin,
+      economy: selfSeat && !selfSeat.isAI ? this.economy.getSnapshot(selfSeat.accountId) : null,
     };
   }
 
@@ -1116,6 +1547,9 @@ class DouDiZhuManager {
     room.antiSpring = !room.landlordWin && (room.playCounts[room.landlordSeat] || 0) <= 1;
     if (room.spring || room.antiSpring) room.multiplier *= 2;
 
+    // 先结算独立经济（筹码），结果随 ddz_game_over 下发给对应真人玩家
+    const economyResults = this.economy.settleRoom(room);
+
     const payload = {
       roomId: room.id,
       winnerSeat,
@@ -1139,7 +1573,13 @@ class DouDiZhuManager {
     room.seats.forEach((s, index) => {
       if (s.isAI) return;
       const socket = this.getSocket(s.accountId);
-      if (socket) this.send(socket, 'ddz_game_over', { ...payload, seat: index });
+      if (!socket) return;
+      this.send(socket, 'ddz_game_over', {
+        ...payload,
+        seat: index,
+        economy: economyResults[s.accountId] || null,
+        economyWallet: this.economy.getSnapshot(s.accountId),
+      });
     });
     this.logger.info?.('斗地主对局结束', {
       roomId: room.id,

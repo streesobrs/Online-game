@@ -19,6 +19,8 @@ class DataStore {
       'inventories': 'inventories', // 背包资源按用户ID拆分存储
       'match3': 'match3', // 消消乐逐关明细按用户ID拆分存储（逐关星数随关卡数增长，不能混在账号文件里）
       'survivorSaves': 'survivor_saves', // 刷怪肉鸽云存档按用户ID拆分存储（含局内存档，体积较大）
+      'gameFeedbacks': 'game_feedbacks', // 游戏内反馈按ID拆分存储（含对局调试数据，避免单文件过长）
+      'ddzEconomy': 'ddz_economy', // 斗地主独立经济（欢乐豆）按账号拆分存储
       'operationLogs': 'operation_logs' // 操作日志按用户ID拆分存储
     };
 
@@ -290,8 +292,8 @@ class DataStore {
     }
   }
 
-  // 写入单个记录（用于按ID拆分的集合）
-  async writeOne(collection, id, item) {
+  // 写入单个记录（用于按ID拆分的集合；formatter 可选，用于自定义落盘格式）
+  async writeOne(collection, id, item, formatter = null) {
     const lockKey = `${collection}:${id}`;
     let release = null;
     try {
@@ -331,7 +333,10 @@ class DataStore {
       const filePath = path.join(dirPath, `${id}.json`);
       // 先写临时文件，再重命名，避免写入过程中崩溃导致文件损坏
       const tmpPath = filePath + '.tmp';
-      await fs.writeFile(tmpPath, JSON.stringify(writeItem, null, 2), 'utf8');
+      const serialized = typeof formatter === 'function'
+        ? formatter(writeItem)
+        : JSON.stringify(writeItem, null, 2);
+      await fs.writeFile(tmpPath, serialized, 'utf8');
       await this.atomicRename(tmpPath, filePath);
 
       logger.debug('数据已保存到文件', { collection, id, path: filePath });

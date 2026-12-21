@@ -20,6 +20,7 @@ import {
 } from '../save/sync.js';
 import { el } from '../../../utils/dom.js';
 import { toast } from '../../../components/toast.js';
+import { registerGameFeedback } from '../../../core/quickFeedback.js';
 
 /**
  * 两种无尽玩法的差异点，渲染流程完全共用
@@ -336,9 +337,26 @@ export function renderEndless(container, { onExit, variant = ENDLESS.type }) {
 
   // 拉取服务端最高分并合并进本地（结算时读到的历史最高才是准的）；奖励配置到达后补显预计经验
   const offProgress = onProgress(() => refreshExp?.());
+  const disposeFeedback = registerGameFeedback(() => {
+    const session = loadSession(spec.config.type);
+    return {
+      gameType: 'match3',
+      gameName: `消消乐（${spec.title}）`,
+      mode: spec.config.type,
+      variant: spec.config.type,
+      tiered: spec.tiered,
+      finished,
+      board: board ? board.getState() : null,
+      boardSnapshot: board ? board.getSnapshot() : null,
+      savedSession: session
+        ? { score: session.score, maxCombo: session.maxCombo, cleared: session.cleared, elapsedMs: session.elapsedMs }
+        : null,
+    };
+  });
   requestProgress();
 
   return () => {
+    disposeFeedback();
     offProgress();
     teardown();
   };

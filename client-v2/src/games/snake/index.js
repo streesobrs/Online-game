@@ -15,6 +15,7 @@ import { viewRoot, el } from '../../utils/dom.js';
 import { toast } from '../../components/toast.js';
 import { isOnboardingActive } from '../../components/onboarding.js';
 import { modal } from '../../components/modal.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 
 const SOLO_CONFIG = {
   gridSize: 20,
@@ -590,7 +591,28 @@ export function renderSnake(container = viewRoot()) {
 
   window.snakeBoard = board;
 
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'snake',
+    gameName: '贪吃蛇（单机）',
+    mode: 'solo',
+    running: state.running,
+    gameOver: state.gameOver,
+    score: state.score,
+    highScore: state.highScore,
+    speed: state.speed,
+    scoreMultiplier: state.scoreMultiplier,
+    direction: state.direction,
+    nextDirection: state.nextDirection,
+    snakeLength: state.snake.length,
+    maxLength: state.maxLength,
+    foodEaten: state.foodEaten,
+    foods: state.foods,
+    snake: state.snake,
+    actions: state.moveHistory.slice(-120),
+  }));
+
   return () => {
+    disposeFeedback();
     state.running = false;
     if (state.rafId) cancelAnimationFrame(state.rafId);
     document.removeEventListener('keydown', onKeydown);

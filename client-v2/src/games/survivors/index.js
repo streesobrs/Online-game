@@ -28,6 +28,7 @@ import { syncOnEnter, scheduleUpload, flushUpload, cancelScheduledUpload } from 
 import { applyElementHit, applyElementAoe, applyShatter, ELEMENT_DURATION, ICE_SLOW_FACTOR } from './elements.js';
 import { BOSS_INTERVAL } from './monsters/boss.js';
 import { SHIELD_HIT_CD } from './buffs/shield.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 
 let activeCleanup = null;
 
@@ -2544,10 +2545,40 @@ export function renderSurvivors(container = viewRoot()) {
     if (state.mode === 'idle' && !catalogOpen) showStart();
   });
 
+  const disposeFeedback = registerGameFeedback(() => {
+    const p = state.player || {};
+    return {
+      gameType: 'survivors',
+      gameName: '刷怪肉鸽',
+      mode: state.mode,
+      paused: state.paused,
+      pausedByLevelUp: state.pausedByLevelUp,
+      time: Math.round(state.time * 10) / 10,
+      wave: state.wave,
+      level: state.level,
+      xp: state.xp,
+      xpNeeded: state.xpNeeded,
+      kills: state.kills,
+      bossCount: state.bossCount,
+      bossKills: state.bossKills,
+      player: p,
+      upgradeStacks: state.upgradeStacks,
+      enemiesCount: state.enemies.length,
+      projectilesCount: state.projectiles.length,
+      fps: Math.round(state.fps || 0),
+      qualityMode: state.qualityMode,
+      recording: state.recording,
+      recentRecords: state.recording && Array.isArray(state.records) ? state.records.slice(-20) : null,
+      recordErrors: Array.isArray(state.recordErrors) ? state.recordErrors.slice(-10) : [],
+      best: state.best,
+    };
+  });
+
   let disposed = false;
   function cleanupSurvivors() {
     if (disposed) return;
     disposed = true;
+    disposeFeedback();
     // 离开视图时保留战局，回来可继续
     if (state.mode === 'playing') {
       saveRun(state);

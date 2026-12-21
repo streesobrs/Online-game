@@ -15,6 +15,7 @@ import { store } from '../../core/store.js';
 import { MAX_SPEED, stepTrain } from './physics.js';
 import { TrainAutopilot } from './autopilot.js';
 import { TrainAudio } from './audio.js';
+import { registerGameFeedback } from '../../core/quickFeedback.js';
 
 /** 当前挂载实例的清理函数（路由不会调用视图 cleanup，这里自己兜底） */
 let activeCleanup = null;
@@ -4009,10 +4010,32 @@ for (int i = 0; i < ${PORTAL_CLIP_MAX}; i++) {
   }
   renderer.setAnimationLoop(tick);
 
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'train3d',
+    gameName: '3D 火车驾驶',
+    mode: autoMode ? 'auto' : 'manual',
+    seed: WORLD_SEED,
+    speed: Math.round((speed || 0) * 10) / 10,
+    notch,
+    travel: Math.round((travel || 0) * 10) / 10,
+    reversing,
+    isStopped,
+    currentStation: currentTargetName,
+    autoMode,
+    autoThrottle,
+    autoInfo,
+    autoStoppedDeviation,
+    stations: stations.map((s) => s.name),
+    trackLength,
+    touchUi,
+    settings,
+  }));
+
   let disposed = false;
   function cleanupTrain3d() {
     if (disposed) return;
     disposed = true;
+    disposeFeedback();
     if (activeCleanup === cleanupTrain3d) activeCleanup = null;
     offRoute();
     renderer.setAnimationLoop(null);

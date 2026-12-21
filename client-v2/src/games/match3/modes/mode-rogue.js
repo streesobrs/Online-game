@@ -29,6 +29,7 @@ import { floorGoals, rogueBiome, terrainFor } from '../rogue/floor-types.js';
 import { MASKS } from '../config/levels.js';
 import { allGoalsDone, goalBaseNote, goalProgress, goalShort } from '../engine/goals.js';
 import { createRunState } from '../rogue/run-state.js';
+import { registerGameFeedback } from '../../../core/quickFeedback.js';
 import { bossAt, bossHpTarget, createBossState, crossedPhases } from '../rogue/boss.js';
 // 局内经济与遗物（开发方案 3.4 / 3.5 / 3.6）：三个模块都是纯逻辑，这里只负责接线与渲染
 import {
@@ -2479,9 +2480,49 @@ export function renderRogue(container, { onExit }) {
     gainEl.textContent = `✦ 本轮精华 +${rogue.essenceGain} · 当前余额 ${getRogueMeta().essence}`
       + '（可在图鉴里解锁 / 升级祝福与局外增益）';
   });
+  const disposeFeedback = registerGameFeedback(() => ({
+    gameType: 'match3',
+    gameName: '消消乐（肉鸽试炼）',
+    mode: 'rogue',
+    floor,
+    nodeId,
+    terrain,
+    goals,
+    mapSeed: map ? map.seed : null,
+    baseScore,
+    score: baseScore + (board ? board.getState().score : 0),
+    maxCombo,
+    totalMoves,
+    totalCleared,
+    questsDone,
+    shufflesLeft,
+    rewindsLeft,
+    extraPicks,
+    floorCleared,
+    bossKills,
+    boss,
+    endless,
+    victory,
+    endReason,
+    characterId,
+    ascension,
+    hardcore,
+    coins,
+    relics,
+    picks,
+    pickedPerks: pickedPerks.map((p) => (p && typeof p === 'object' ? p.id || p.name || p : p)),
+    upgradedPerkIds,
+    bannedPerkIds,
+    bonus,
+    startedAt,
+    elapsedMs,
+    board: board ? board.getState() : null,
+    boardSnapshot: board ? board.getSnapshot() : null,
+  }));
   requestProgress();
 
   return () => {
+    disposeFeedback();
     alive = false;
     offProgress();
     offMeta();
