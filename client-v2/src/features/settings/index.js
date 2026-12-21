@@ -378,7 +378,7 @@ export function renderSettings(container) {
         section('🔊 声音', '对局过程中的合成音效，不需要任何音频资源。', [
           switchRow({
             name: '游戏音效',
-            hint: '落子 / 吃子 / 胜利 / 错误提示音',
+            hint: '落子 / 吃子 / 斗地主出牌 / 胜利 / 错误提示音',
             checked: prefs.sfxEnabled,
             onChange: (v) => {
               sfx.setEnabled(v);

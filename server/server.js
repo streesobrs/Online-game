@@ -1200,6 +1200,7 @@ app.get('/api/survivors/save', authenticateUser, async (req, res) => {
       save: {
         meta: record.meta || {},
         best: record.best || {},
+        stats: record.stats || null,
         run: record.run === undefined ? null : record.run,
         updatedAt,
         clientUpdatedAt: record.clientUpdatedAt || 0
@@ -1216,11 +1217,19 @@ app.put('/api/survivors/save', authenticateUser, async (req, res) => {
   try {
     const { meta, best, clientUpdatedAt } = req.body || {};
     const run = req.body?.run;
-    if (!isPlainObject(meta) || !isPlainObject(best) || !(run === null || run === undefined || isPlainObject(run))) {
+    const stats = req.body?.stats;
+    if (!isPlainObject(meta) || !isPlainObject(best)
+      || !(run === null || run === undefined || isPlainObject(run))
+      || !(stats === null || stats === undefined || isPlainObject(stats))) {
       return res.status(400).json({ success: false, message: '存档格式不正确' });
     }
 
-    const body = { meta, best, run: run === undefined ? null : run };
+    const body = {
+      meta,
+      best,
+      stats: stats === undefined ? null : stats,
+      run: run === undefined ? null : run,
+    };
     if (!isValidSurvivorValue(body)) {
       return res.status(400).json({ success: false, message: '存档数据不合法' });
     }
@@ -1236,6 +1245,7 @@ app.put('/api/survivors/save', authenticateUser, async (req, res) => {
       accountId: req.authAccountId,
       meta: payload.meta,
       best: payload.best,
+      stats: payload.stats,
       run: payload.run,
       clientUpdatedAt: Math.max(0, Math.floor(Number(clientUpdatedAt) || 0)),
       updatedAt
@@ -2482,7 +2492,7 @@ gameManager.operationLogger = operationLogger;
 logger.info('游戏管理器初始化完成');
 
 // 斗地主：独立的 3 人房间体系（不影响 GameManager 的 1v1 对局）
-const douDiZhuManager = new DouDiZhuManager({ userManager, logger, accountManager, gameManager });
+const douDiZhuManager = new DouDiZhuManager({ userManager, logger, accountManager, gameManager, achievementManager });
 logger.info('斗地主管理器初始化完成');
 
 const chatManager = new ChatManager(userManager, gameManager, accountManager);
@@ -2727,7 +2737,13 @@ function buildGameTypeStats(games, rogueByGame = null) {
     gameTypeRogueHardcoreWins: {},
     gameTypeRogueCharWins: {},
     gameTypeRogueCharRuns: {},
-    gameTypeGames: {}
+    gameTypeGames: {},
+    gameTypeLandlordWins: {},
+    gameTypeFarmerWins: {},
+    gameTypeSprings: {},
+    gameTypeAntiSprings: {},
+    gameTypeBombs: {},
+    gameTypeMaxMultiplier: {}
   };
   for (const [gameKey, gd] of Object.entries(games || {})) {
     stats.bestStreak = Math.max(stats.bestStreak, gd.streak || 0);
@@ -2742,6 +2758,12 @@ function buildGameTypeStats(games, rogueByGame = null) {
     stats.gameTypeRogueFloor[gameKey] = gd.rogueMaxFloor || 0;
     stats.gameTypeRogueScore[gameKey] = gd.rogueHighScore || 0;
     stats.gameTypeGames[gameKey] = gd.totalGames || 0;
+    stats.gameTypeLandlordWins[gameKey] = gd.landlordWins || 0;
+    stats.gameTypeFarmerWins[gameKey] = gd.farmerWins || 0;
+    stats.gameTypeSprings[gameKey] = gd.springCount || 0;
+    stats.gameTypeAntiSprings[gameKey] = gd.antiSpringCount || 0;
+    stats.gameTypeBombs[gameKey] = gd.bombCount || 0;
+    stats.gameTypeMaxMultiplier[gameKey] = gd.maxMultiplier || 0;
     const rogue = rogueByGame?.[gameKey];
     stats.gameTypeRogueWins[gameKey] = rogue?.stats?.wins || 0;
     stats.gameTypeRogueBossKills[gameKey] = rogue?.stats?.bossKills || 0;

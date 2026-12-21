@@ -35,6 +35,8 @@ const GAME_META = {
   go: { name: '围棋', icon: '⚪' },
   'chinese-chess': { name: '象棋', icon: '🟥' },
   snake: { name: '贪吃蛇', icon: '🐍' },
+  doudizhu: { name: '斗地主', icon: '🃏' },
+  survivors: { name: '刷怪肉鸽', icon: '⚔️' },
 };
 
 /** 对战历史里的游戏元信息：额外含消消乐（单人玩法，不进上面的战绩统计网格） */
@@ -774,6 +776,52 @@ export function renderProfile(container) {
       { label: '最佳连胜', value: stats.bestStreak ?? 0 },
     ];
 
+    const ddg = d.games?.doudizhu || {};
+    const ddzTotal = ddg.totalGames || 0;
+    const rate = (wins, games) => (games > 0 ? `${Math.round((wins / games) * 100)}%` : '-');
+    const ddzCards = [
+      { label: '对局', value: ddzTotal },
+      { label: '胜场', value: ddg.wins || 0, color: '#48bb78' },
+      { label: '胜率', value: rate(ddg.wins || 0, ddzTotal), highlight: true },
+      { label: '地主胜率', value: `${rate(ddg.landlordWins || 0, ddg.landlordGames || 0)}（${ddg.landlordWins || 0}/${ddg.landlordGames || 0}）` },
+      { label: '农民胜率', value: `${rate(ddg.farmerWins || 0, ddg.farmerGames || 0)}（${ddg.farmerWins || 0}/${ddg.farmerGames || 0}）` },
+      { label: '春天 / 反春', value: `${ddg.springCount || 0} / ${ddg.antiSpringCount || 0}` },
+      { label: '炸弹 / 王炸', value: ddg.bombCount || 0 },
+      { label: '最高倍数', value: ddg.maxMultiplier ? `×${ddg.maxMultiplier}` : '-' },
+    ];
+
+    // 刷怪肉鸽战绩存于本地（同时同步到云存档），直接读取本地统计展示
+    const readLocalJson = (key) => {
+      try { return JSON.parse(localStorage.getItem(key) || 'null') || {}; } catch (e) { return {}; }
+    };
+    const svStats = readLocalJson('survivorsStats');
+    const svBest = readLocalJson('survivorsBest');
+    const svMeta = readLocalJson('survivorsMeta');
+    const svNum = (v) => Math.max(0, Math.floor(Number(v) || 0));
+    const svTotalRuns = svNum(svStats.totalRuns);
+    const svBestTime = Math.max(svNum(svStats.bestTimeSec), svNum(svBest.time));
+    const svBestKills = Math.max(svNum(svStats.bestKills), svNum(svBest.kills));
+    const svBestLevel = svNum(svStats.bestLevel);
+    const svTotalKills = svNum(svStats.totalKills);
+    const svTotalTime = svNum(svStats.totalTimeSec);
+    const svBossKills = svNum(svStats.totalBossKills);
+    const svTalentEarned = svNum(svMeta.earned);
+    const hasSv = svTotalRuns > 0 || svBestTime > 0 || svBestKills > 0 || svTotalKills > 0;
+    const fmtSec = (sec) => {
+      const total = svNum(sec);
+      return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+    };
+    const svCards = [
+      { label: '总场次', value: svTotalRuns },
+      { label: '最佳存活', value: fmtSec(svBestTime), color: '#e05a4f' },
+      { label: '最高击杀', value: svBestKills },
+      { label: '最高等级', value: svBestLevel ? `Lv.${svBestLevel}` : '-' },
+      { label: '累计击杀', value: svTotalKills },
+      { label: '累计存活', value: fmtSec(svTotalTime) },
+      { label: 'Boss 击杀', value: svBossKills },
+      { label: '天赋点累计获得', value: svTalentEarned },
+    ];
+
     return el('div', { class: 'profile-stack' }, [
       // 账号信息 + 战绩统计 双栏并排（充分利用横向空间）
       el('div', { class: 'profile-duo-grid' }, [
@@ -834,16 +882,45 @@ export function renderProfile(container) {
         el('div', { class: 'profile-game-grid' },
           Object.keys(GAME_META).map((key) => {
             const g = d.games?.[key] || {};
+            const isSv = key === 'survivors';
+            const line = isSv
+              ? `场次 ${svTotalRuns} · 最佳存活 ${fmtSec(svBestTime)} · 最高击杀 ${svBestKills}`
+              : `对局 ${g.played || g.totalGames || 0} · 胜 ${g.wins || 0} · 负 ${g.losses || 0}`;
             return el('div', { class: 'profile-game-item' }, [
               el('div', { class: 'profile-game-icon' }, GAME_META[key].icon),
               el('div', { class: 'profile-game-info' }, [
                 el('div', { class: 'profile-game-name' }, GAME_META[key].name),
-                el('div', { class: 'profile-game-stats' },
-                  `对局 ${g.played || g.totalGames || 0} · 胜 ${g.wins || 0} · 负 ${g.losses || 0}`),
+                el('div', { class: 'profile-game-stats' }, line),
               ]),
             ]);
           })),
       ]),
+
+      // 斗地主专属战绩
+      ddzTotal > 0 ? el('div', { class: 'panel profile-card' }, [
+        el('div', { class: 'profile-section-title' }, '🃏 斗地主战绩'),
+        el('div', { class: 'profile-stat-grid' },
+          ddzCards.map((c) => el('div', { class: 'profile-stat-item' }, [
+            el('div', {
+              class: 'profile-stat-value' + (c.highlight ? ' highlight' : ''),
+              style: c.color ? `color:${c.color};` : '',
+            }, c.value),
+            el('div', { class: 'profile-stat-label' }, c.label),
+          ]))),
+      ]) : null,
+
+      // 刷怪肉鸽专属战绩
+      hasSv ? el('div', { class: 'panel profile-card' }, [
+        el('div', { class: 'profile-section-title' }, '⚔️ 刷怪肉鸽战绩'),
+        el('div', { class: 'profile-stat-grid' },
+          svCards.map((c) => el('div', { class: 'profile-stat-item' }, [
+            el('div', {
+              class: 'profile-stat-value' + (c.highlight ? ' highlight' : ''),
+              style: c.color ? `color:${c.color};` : '',
+            }, c.value),
+            el('div', { class: 'profile-stat-label' }, c.label),
+          ]))),
+      ]) : null,
 
       // 勋章
       renderBadgesCard(),
@@ -912,7 +989,7 @@ export function renderProfile(container) {
     detailEl.append(txDetail(tx[selectedTxIdx], type));
   }
 
-  const TX_GAME_NAMES = { gobang: '五子棋', go: '围棋', 'chinese-chess': '象棋', snake: '贪吃蛇' };
+  const TX_GAME_NAMES = { gobang: '五子棋', go: '围棋', 'chinese-chess': '象棋', snake: '贪吃蛇', doudizhu: '斗地主', survivors: '刷怪肉鸽' };
 
   /** 交易来源分类：把后端 source 码转成可读标签，并补充具体游戏 */
   function txSourceInfo(source, gameType) {
@@ -1724,6 +1801,16 @@ export function renderProfile(container) {
       title = meta.name;
       resultNode = el('span', { class: 'profile-history-result', style: 'color:#718096;' }, '已结算');
       metaText = `🎯 得分 ${g.score || 0} · 🐍 最长 ${g.maxLength || 0} · 🍎 ${g.foodEaten || 0} · ⏱ ${formatDurationMs(g.duration)} · 📅 ${formatDate(g.date)}`;
+    } else if (g.gameType === 'doudizhu') {
+      title = `斗地主 · ${g.isLandlord ? '地主' : '农民'}`;
+      const [resultText, resultColor] = resultMap[g.result] || ['未知', '#718096'];
+      resultNode = el('span', { class: 'profile-history-result', style: `color:${resultColor};` }, resultText);
+      const tags = [];
+      if (g.bidScore) tags.push(`叫分 ${g.bidScore}`);
+      if (g.multiplier) tags.push(`倍数 ×${g.multiplier}`);
+      if (g.spring) tags.push('春天');
+      if (g.antiSpring) tags.push('反春');
+      metaText = `🃏 ${g.isLandlord ? '地主' : '农民'}${tags.length ? ` · ${tags.join(' · ')}` : ''} · ⏱ ${formatDurationMs(g.duration)} · 📅 ${formatDate(g.date)}`;
     } else {
       title = meta.name;
       const [resultText, resultColor] = resultMap[g.result] || ['未知', '#718096'];
@@ -1804,6 +1891,15 @@ export function renderProfile(container) {
       add('最大长度', g.maxLength);
       add('吃到食物', g.foodEaten);
       add('步数', g.moves);
+    } else if (g.gameType === 'doudizhu') {
+      const resultMap = { win: '胜利', loss: '失败', draw: '平局' };
+      add('结果', resultMap[g.result] || g.result);
+      add('身份', g.isLandlord ? '地主' : '农民');
+      add('叫分', g.bidScore ? `${g.bidScore} 分` : null);
+      add('倍数', g.multiplier ? `×${g.multiplier}` : null);
+      if (g.spring) add('特殊', '春天');
+      if (g.antiSpring) add('特殊', '反春');
+      add('打出炸弹', g.bombsPlayed ? `${g.bombsPlayed} 个` : null);
     } else {
       const resultMap = { win: '胜利', loss: '失败', draw: '平局' };
       add('结果', resultMap[g.result] || g.result);

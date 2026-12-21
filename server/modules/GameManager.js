@@ -2073,6 +2073,11 @@ class GameManager {
         landlordWin: game.landlordWin === true,
         winnerSeat: game.winnerSeat ?? null,
         roomId: game.roomId || null,
+        bidScore: game.bidScore || 0,
+        multiplier: game.multiplier || 1,
+        spring: game.spring === true,
+        antiSpring: game.antiSpring === true,
+        bombsPlayed: game.bombsPlayed || 0,
         gameMode: 'ddz'
       };
     }

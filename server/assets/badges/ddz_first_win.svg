@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#35b67a"/><stop offset="1" stop-color="#1c7a52"/></linearGradient></defs>
+  <rect x="3" y="3" width="58" height="58" rx="16" fill="url(#g)" stroke="#ffd76a" stroke-width="3"/>
+  <rect x="18" y="10" width="28" height="38" rx="5" fill="#fff8ec" transform="rotate(-8 32 29)"/>
+  <text x="32" y="35" text-anchor="middle" font-size="20" font-weight="700" fill="#d94a3a" font-family="Arial, sans-serif">1</text>
+  <text x="32" y="56" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff" font-family="Arial, 'Microsoft YaHei', sans-serif">初胜</text>
+</svg>

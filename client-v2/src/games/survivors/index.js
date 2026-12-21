@@ -23,6 +23,7 @@ import { createRenderer } from './renderer.js';
 import { loadCatalog, createCatalog } from './catalog.js';
 import { saveRun, loadRun, clearRun } from './save.js';
 import { applyTalents, getMeta, grantRunPoints } from './meta.js';
+import { recordRun } from './stats.js';
 import { syncOnEnter, scheduleUpload, flushUpload, cancelScheduledUpload } from './server-save.js';
 import { applyElementHit, applyElementAoe, applyShatter, ELEMENT_DURATION, ICE_SLOW_FACTOR } from './elements.js';
 import { BOSS_INTERVAL } from './monsters/boss.js';
@@ -232,6 +233,7 @@ export function renderSurvivors(container = viewRoot()) {
     spawnTimer: 1.2,
     bossTimer: BOSS_INTERVAL,
     bossCount: 0,
+    bossKills: 0,
     wave: 1,
     waveBanner: 0,
     hurtCd: 0,
@@ -635,6 +637,7 @@ export function renderSurvivors(container = viewRoot()) {
     state.spawnTimer = run.spawnTimer ?? 1.2;
     state.bossTimer = run.bossTimer ?? BOSS_INTERVAL;
     state.bossCount = run.bossCount || 0;
+    state.bossKills = run.bossKills || 0;
     state.wave = run.wave || 1;
     state.hurtCd = 0;
     state.novaTimer = run.novaTimer ?? 2.5;
@@ -1179,6 +1182,7 @@ export function renderSurvivors(container = viewRoot()) {
 
     enemy.dead = true;
     state.kills += 1;
+    if (enemy.boss) state.bossKills += 1;
     if (state.player.lifesteal > 0) {
       state.player.hp = Math.min(state.player.maxHp, state.player.hp + state.player.lifesteal);
     }
@@ -1514,6 +1518,7 @@ export function renderSurvivors(container = viewRoot()) {
     state.spawnTimer = 1.2;
     state.bossTimer = BOSS_INTERVAL;
     state.bossCount = 0;
+    state.bossKills = 0;
     state.wave = 1;
     state.waveBanner = 0;
     state.hurtCd = 0;
@@ -1541,6 +1546,12 @@ export function renderSurvivors(container = viewRoot()) {
       bossCount: state.bossCount,
     });
     state.lastReward = reward.gained;
+    recordRun({
+      time: state.time,
+      kills: state.kills,
+      bossKills: state.bossKills || 0,
+      level: state.player?.level || 1,
+    });
     scheduleUpload();
     showGameOver();
   }

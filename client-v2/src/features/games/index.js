@@ -104,9 +104,9 @@ const GAME_UI = {
     badge: '单机 · 测试版',
   },
   doudizhu: {
-    desc: '54 张牌三人斗地主，叫地主抢底牌，先出完手牌者获胜',
+    desc: '54 张牌三人斗地主，叫分抢地主、拿底牌，先出完手牌者获胜',
     accent: '#2fae6d',
-    tags: ['3 人房间', 'AI 补位', '叫地主'],
+    tags: ['3 人房间', 'AI 随机难度', '叫分抢地主'],
     badge: '3 人联机 · 测试版',
   },
 };
@@ -192,7 +192,7 @@ const GAME_MODE_CARDS = {
   doudizhu: [
     {
       id: 'online', icon: '🃏', color: '#2fae6d', title: '3 人牌桌',
-      desc: '真人匹配满 3 人立即开局；不足 3 人等待 6 秒由 AI 补位',
+      desc: '真人匹配满 3 人立即开局；不足 3 人等待 6 秒由随机难度 AI 补位',
       button: '🎯 进入牌桌',
     },
   ],
@@ -663,11 +663,81 @@ export function renderGames(container) {
    */
   function renderSidePanel(g) {
     if (g.id === 'survivors') return renderSurvivorSide(g);
+    if (g.id === 'doudizhu') return renderDdzSide(g);
     // 纯单机试玩 / 无成就与道具体系的游戏不展示右侧栏，主区域自动铺满
-    if (g.id === 'train3d' || g.id === 'doudizhu') return null;
+    if (g.id === 'train3d') return null;
     const cards = [renderAchievementCard(g)];
     cards.push(g.id === 'match3' ? renderCodexCard() : renderItemCard(g));
     return el('aside', { class: 'games-side' }, cards);
+  }
+
+  /** 斗地主侧栏：成就进度 + 专属战绩（地主/农民胜率、春天、炸弹、最高倍数） */
+  function renderDdzSide(g) {
+    return el('aside', { class: 'games-side' }, [
+      renderAchievementCard(g),
+      renderDdzStatsCard(g),
+    ]);
+  }
+
+  function renderDdzStatsCard(g) {
+    const { card, body } = renderSideCard(g, '🃏 斗地主战绩', '详细 →', () => go('profile'));
+    let disposed = false;
+    registerPanelCleanup(() => { disposed = true; });
+
+    const statItem = (label, value, sub) => el('div', { class: 'games-ddz-item' }, [
+      el('span', { class: 'games-ddz-item-label' }, label),
+      el('span', { class: 'games-ddz-item-value' }, value),
+      sub ? el('span', { class: 'games-ddz-item-sub' }, sub) : null,
+    ]);
+
+    function paint() {
+      body.innerHTML = '';
+      const accountId = currentAccountId();
+      if (!accountId) {
+        body.append(el('p', { class: 'games-side-empty' }, '登录后查看斗地主战绩'));
+        return;
+      }
+      body.append(el('p', { class: 'games-side-empty' }, '战绩加载中…'));
+      api.profile.get(accountId).then((res) => {
+        if (disposed) return;
+        const ddz = res?.data?.games?.doudizhu || res?.games?.doudizhu || {};
+        body.innerHTML = '';
+        const total = ddz.totalGames || 0;
+        if (!total) {
+          body.append(el('p', { class: 'games-side-empty' }, '还没有斗地主战绩，去牌桌打一局吧'));
+          return;
+        }
+        const wins = ddz.wins || 0;
+        const pct = Math.round((wins / total) * 100);
+        const rate = (w, n) => (n > 0 ? `${Math.round((w / n) * 100)}%` : '-');
+        body.append(
+          el('div', { class: 'games-side-metric' }, [
+            el('span', { class: 'games-side-strong' }, `${wins}/${total}`),
+            el('span', { class: 'games-side-label' }, `胜场 · 胜率 ${pct}%`),
+          ]),
+          el('div', { class: 'games-side-bar' }, [
+            el('div', { class: 'games-side-bar-fill', style: `width:${pct}%` }),
+          ]),
+          el('div', { class: 'games-ddz-grid' }, [
+            statItem('地主胜率', rate(ddz.landlordWins || 0, ddz.landlordGames || 0),
+              `${ddz.landlordWins || 0}/${ddz.landlordGames || 0} 场`),
+            statItem('农民胜率', rate(ddz.farmerWins || 0, ddz.farmerGames || 0),
+              `${ddz.farmerWins || 0}/${ddz.farmerGames || 0} 场`),
+            statItem('春天 / 反春', `${ddz.springCount || 0} / ${ddz.antiSpringCount || 0}`),
+            statItem('炸弹 / 王炸', `${ddz.bombCount || 0}`),
+            statItem('最高倍数', ddz.maxMultiplier ? `×${ddz.maxMultiplier}` : '-'),
+            statItem('当前连胜', `${ddz.streak || 0}`),
+          ]),
+        );
+      }).catch(() => {
+        if (disposed) return;
+        body.innerHTML = '';
+        body.append(el('p', { class: 'games-side-empty' }, '战绩暂时无法加载'));
+      });
+    }
+
+    paint();
+    return card;
   }
 
   /** 刷怪肉鸽侧栏：局外天赋 / 战绩 / 图鉴规模，数据全部来自本地存档 */
@@ -693,7 +763,8 @@ export function renderGames(container) {
       import('../../games/survivors/meta.js'),
       import('../../games/survivors/helpers.js'),
       import('../../games/survivors/save.js'),
-    ]).then(([metaMod, helpers, save]) => {
+      import('../../games/survivors/stats.js'),
+    ]).then(([metaMod, helpers, save, statsMod]) => {
       if (disposed) return;
 
       const meta = metaMod.getMeta();
@@ -704,18 +775,31 @@ export function renderGames(container) {
           el('span', { class: 'games-side-label' }, '可用天赋点'),
         ]),
         el('p', { class: 'games-side-note' }, `已投入 ${metaMod.totalTalentLevels()} 级 · 共 ${metaMod.TALENTS.length} 条天赋`),
-        el('p', { class: 'games-side-note' }, '每局结算按存活、击杀和 Boss 发放，开局界面即可加点'),
+        el('p', { class: 'games-side-note' }, `累计获得 ${meta.earned} 点 · 每局结算按存活、击杀和 Boss 发放`),
       );
 
       const best = helpers.loadBest();
       const saved = save.loadRun();
+      const stats = statsMod.loadStats();
+      const bestTime = Math.max(best.time || 0, stats.bestTimeSec || 0);
+      const bestKills = Math.max(best.kills || 0, stats.bestKills || 0);
+      const statRow = (name, value) => el('div', { class: 'games-side-row' }, [
+        el('span', { class: 'games-side-row-name' }, name),
+        el('span', { class: 'games-side-tag is-on' }, value),
+      ]);
       record.body.innerHTML = '';
       record.body.append(
         el('div', { class: 'games-side-metric' }, [
-          el('span', { class: 'games-side-strong' }, helpers.formatTime(best.time)),
+          el('span', { class: 'games-side-strong' }, helpers.formatTime(bestTime)),
           el('span', { class: 'games-side-label' }, '最佳存活'),
         ]),
-        el('p', { class: 'games-side-note' }, `💀 最高击杀 ${best.kills}`),
+        el('p', { class: 'games-side-note' }, `💀 最高击杀 ${bestKills} · 🏆 最高等级 Lv.${stats.bestLevel || '-'}`),
+        el('div', { class: 'games-side-list' }, [
+          statRow('总场次', String(stats.totalRuns)),
+          statRow('累计击杀', String(stats.totalKills)),
+          statRow('累计存活', helpers.formatTime(stats.totalTimeSec)),
+          statRow('击败 Boss', String(stats.totalBossKills)),
+        ]),
         saved
           ? el('p', { class: 'games-side-badge' }, `♻️ 未完成战局 ${helpers.formatTime(saved.time)} · Lv.${saved.level}`)
           : el('p', { class: 'games-side-note' }, '暂无未完成战局'),

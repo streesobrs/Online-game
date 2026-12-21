@@ -33,6 +33,7 @@ function serializeRun(state) {
     spawnTimer: state.spawnTimer,
     bossTimer: state.bossTimer,
     bossCount: state.bossCount,
+    bossKills: state.bossKills || 0,
     wave: state.wave,
     hurtCd: state.hurtCd,
     novaTimer: state.novaTimer,

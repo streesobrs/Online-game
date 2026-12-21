@@ -2224,7 +2224,7 @@ class AccountManager {
   }
 
   // 更新游戏统计
-  async updateGameStats(id, result, gameType = null, isAI = false, aiDifficulty = null, duration = null) {
+  async updateGameStats(id, result, gameType = null, isAI = false, aiDifficulty = null, duration = null, extra = null) {
     try {
       const account = await dataStore.findOne('accounts', { 'account.id': id });
       if (!account) {
@@ -2289,12 +2289,25 @@ class AccountManager {
           totalGames: 0,
           streak: 0,
           maxStreak: 0,
+          landlordGames: 0,
+          landlordWins: 0,
+          farmerGames: 0,
+          farmerWins: 0,
+          springCount: 0,
+          antiSpringCount: 0,
+          bombCount: 0,
+          maxMultiplier: 0,
           lastPlayedAt: null
         }
       };
       for (const [key, entry] of Object.entries(defaultGames)) {
         if (!games[key]) games[key] = { ...entry };
       }
+      // 老账号补齐斗地主后来新增的专属统计字段
+      Object.entries(defaultGames.doudizhu).forEach(([field, fallback]) => {
+        if (field === 'lastPlayedAt' || typeof games.doudizhu[field] === 'number') return;
+        games.doudizhu[field] = fallback;
+      });
 
       // 初始化统计数据
       const stats = account.stats || {
@@ -2355,6 +2368,22 @@ class AccountManager {
             gameData.aiResult = 'draw';
           }
         }
+      }
+
+      // 斗地主专属统计：地主/农民胜场、春天/反春、炸弹数、最高倍数
+      if (gameType === 'doudizhu' && extra && typeof extra === 'object' && games.doudizhu) {
+        const ddz = games.doudizhu;
+        if (extra.isLandlord) {
+          ddz.landlordGames = (ddz.landlordGames || 0) + 1;
+          if (result === 'win') ddz.landlordWins = (ddz.landlordWins || 0) + 1;
+        } else {
+          ddz.farmerGames = (ddz.farmerGames || 0) + 1;
+          if (result === 'win') ddz.farmerWins = (ddz.farmerWins || 0) + 1;
+        }
+        if (extra.spring) ddz.springCount = (ddz.springCount || 0) + 1;
+        if (extra.antiSpring) ddz.antiSpringCount = (ddz.antiSpringCount || 0) + 1;
+        ddz.bombCount = (ddz.bombCount || 0) + Math.max(0, Number(extra.bombCount) || 0);
+        ddz.maxMultiplier = Math.max(ddz.maxMultiplier || 0, Number(extra.multiplier) || 0);
       }
 
       // 更新统计数据

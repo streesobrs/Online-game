@@ -8,6 +8,7 @@
 import { api } from '../../core/api.js';
 import { getMeta, setMeta } from './meta.js';
 import { loadBest, setBest } from './helpers.js';
+import { loadStats, setStats } from './stats.js';
 import { getRawRun, setRawRun } from './save.js';
 
 const SYNC_KEY = 'survivorsSyncAt';
@@ -46,6 +47,7 @@ export function snapshot() {
   return {
     meta: getMeta(),
     best: loadBest(),
+    stats: loadStats(),
     run: getRawRun(),
     clientUpdatedAt: readSyncAt(),
   };
@@ -56,6 +58,8 @@ export function applyServerSave(save) {
   if (!save) return false;
   setMeta(save.meta || {});
   setBest(save.best || {});
+  // 老版本云存档没有 stats 字段时保留本地累计数据，只用 best 兜底
+  if (save.stats) setStats(save.stats);
   setRawRun(save.run ?? null);
   writeSyncAt(save.updatedAt || 0);
   return true;

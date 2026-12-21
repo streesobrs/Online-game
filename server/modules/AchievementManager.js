@@ -980,6 +980,79 @@ class AchievementManager {
         type: 'game_type',
         condition: { gameType: 'match3', rogueAllChars: 7 },
         reward: { exp: 8000, badge: 'match3_rogue_all_chars' }
+      },
+      // 斗地主成就
+      {
+        id: 190,
+        name: '斗地主初胜',
+        description: '在斗地主中获得1场胜利',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', wins: 1 },
+        reward: { exp: 100, badge: 'ddz_first_win' }
+      },
+      {
+        id: 191,
+        name: '牌桌常客',
+        description: '累计进行10局斗地主',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', totalGames: 10 },
+        reward: { exp: 300, badge: 'ddz_10_games' }
+      },
+      {
+        id: 192,
+        name: '地主高手',
+        description: '作为地主获得5场胜利',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', landlordWins: 5 },
+        reward: { exp: 500, badge: 'ddz_landlord_5' }
+      },
+      {
+        id: 193,
+        name: '农民好手',
+        description: '作为农民获得5场胜利',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', farmerWins: 5 },
+        reward: { exp: 500, badge: 'ddz_farmer_5' }
+      },
+      {
+        id: 194,
+        name: '春天',
+        description: '在斗地主中打出1次春天',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', springs: 1 },
+        reward: { exp: 500, badge: 'ddz_spring' }
+      },
+      {
+        id: 195,
+        name: '反春',
+        description: '在斗地主中打出1次反春',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', antiSprings: 1 },
+        reward: { exp: 500, badge: 'ddz_anti_spring' }
+      },
+      {
+        id: 196,
+        name: '炸弹专家',
+        description: '在斗地主中累计打出10个炸弹或王炸',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', bombs: 10 },
+        reward: { exp: 600, badge: 'ddz_bomb_10' }
+      },
+      {
+        id: 197,
+        name: '高倍牌局',
+        description: '斗地主单局最高倍数达到16倍',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', maxMultiplier: 16 },
+        reward: { exp: 1000, badge: 'ddz_multiplier_16' }
+      },
+      {
+        id: 198,
+        name: '斗地主大师',
+        description: '在斗地主中获得20场胜利',
+        type: 'game_type',
+        condition: { gameType: 'doudizhu', wins: 20 },
+        reward: { exp: 1500, badge: 'ddz_wins_20' }
       }
     ];
   }
@@ -1157,6 +1230,25 @@ class AchievementManager {
         // 累计局数：不分玩法，读 games.match3.totalGames
         if (achievement.condition.totalGames !== undefined) {
           return (stats.gameTypeGames?.[achievement.condition.gameType] || 0) >= achievement.condition.totalGames;
+        }
+        // 斗地主专属条件
+        if (achievement.condition.landlordWins !== undefined) {
+          return (stats.gameTypeLandlordWins?.[achievement.condition.gameType] || 0) >= achievement.condition.landlordWins;
+        }
+        if (achievement.condition.farmerWins !== undefined) {
+          return (stats.gameTypeFarmerWins?.[achievement.condition.gameType] || 0) >= achievement.condition.farmerWins;
+        }
+        if (achievement.condition.springs !== undefined) {
+          return (stats.gameTypeSprings?.[achievement.condition.gameType] || 0) >= achievement.condition.springs;
+        }
+        if (achievement.condition.antiSprings !== undefined) {
+          return (stats.gameTypeAntiSprings?.[achievement.condition.gameType] || 0) >= achievement.condition.antiSprings;
+        }
+        if (achievement.condition.bombs !== undefined) {
+          return (stats.gameTypeBombs?.[achievement.condition.gameType] || 0) >= achievement.condition.bombs;
+        }
+        if (achievement.condition.maxMultiplier !== undefined) {
+          return (stats.gameTypeMaxMultiplier?.[achievement.condition.gameType] || 0) >= achievement.condition.maxMultiplier;
         }
         return false;
       case 'ai':
@@ -1349,7 +1441,13 @@ class AchievementManager {
           ['rogueHighScore', 'gameTypeRogueScore'],
           ['rogueBossKills', 'gameTypeRogueBossKills'],
           ['rogueAscension', 'gameTypeRogueAscension'],
-          ['totalGames', 'gameTypeGames']
+          ['totalGames', 'gameTypeGames'],
+          ['landlordWins', 'gameTypeLandlordWins'],
+          ['farmerWins', 'gameTypeFarmerWins'],
+          ['springs', 'gameTypeSprings'],
+          ['antiSprings', 'gameTypeAntiSprings'],
+          ['bombs', 'gameTypeBombs'],
+          ['maxMultiplier', 'gameTypeMaxMultiplier']
         ];
         for (const [condKey, statsKey] of gameTypeProgressFields) {
           const target = achievement.condition[condKey];
@@ -1561,7 +1659,17 @@ class AchievementManager {
       silent_killer: '',
       comeback_kid: '💪',
       jack_of_all_trades: '🌟',
-      specialist: '🎯'
+      specialist: '🎯',
+      // 斗地主系列
+      ddz_first_win: '🃏',
+      ddz_10_games: '🃏',
+      ddz_landlord_5: '👑',
+      ddz_farmer_5: '🌾',
+      ddz_spring: '🌸',
+      ddz_anti_spring: '🍃',
+      ddz_bomb_10: '💥',
+      ddz_multiplier_16: '✖️',
+      ddz_wins_20: '🏆'
     };
     return iconMap[badgeId] || '🏅';
   }

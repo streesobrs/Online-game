@@ -448,6 +448,44 @@
   color: var(--text-secondary, #718096);
 }
 
+/* 斗地主侧栏战绩小格 */
+.games-ddz-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.games-ddz-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.games-ddz-item-label {
+  font-size: 11px;
+  color: var(--text-secondary, #718096);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.games-ddz-item-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.games-ddz-item-sub {
+  font-size: 10px;
+  color: var(--text-secondary, #a0aec0);
+}
+
 .games-side-badge {
   margin: 0;
   padding: 5px 8px;

@@ -4,20 +4,27 @@
  * 设计：独立于 GameManager 的 1v1 对局体系，自带匹配队列与房间状态，
  * 通过 socket 事件 `ddz_*` 与客户端交互，避免影响现有棋类/贪吃蛇对局。
  *
- * 规则（首版）：
+ * 规则：
  * - 54 张牌，每人 17 张，底牌 3 张
- * - 叫地主：按随机起始座位依次「叫/不叫」，第一个叫的人当地主并拿底牌；
- *   三家都不叫时默认第一家当地主，保证对局能开始
- * - 牌型：单张、对子、三张、三带一、三带二、顺子(≥5)、连对(≥3)、
- *   飞机(纯三顺，≥2)、炸弹、王炸（暂不支持四带二、飞机带翅膀）
+ * - 叫地主：按随机起始座位依次叫分（0 不叫 / 1~3 分），叫分最高者当地主并拿底牌；
+ *   三家都不叫则重新发牌，连续流局时兜底指定地主
+ * - 牌型：单张、对子、三张、三带一、三带二、四带二、四带两对、顺子(≥5)、
+ *   连对(≥3)、飞机(纯三顺，≥2)、飞机带单、飞机带对、炸弹、王炸
+ * - 倍数：叫分 × 炸弹/王炸翻倍 × 春天/反春翻倍
  * - 先出完手牌的一方获胜；地主赢或两个农民任意一人出完则农民赢
- * - 真人不足 3 人时，等待一段时间后由 AI 补位；玩家掉线/离开由 AI 托管
+ * - 真人不足 3 人时，等待一段时间后由 AI 补位；真人回合超时自动不出/出最小牌
+ * - 玩家掉线后座位保留并由 AI 代打，重连可恢复；支持手动托管/取消托管
  */
 const dataStore = require('../utils/dataStore');
 
 const AI_FILL_DELAY = 6000; // 匹配等待 6 秒后 AI 补位
-const AI_ACT_DELAY = 900;   // AI 叫牌/出牌思考时间
+const AI_BID_DELAY = 1200;  // AI 叫分思考时间
+const AI_PLAY_DELAY = 1900; // AI 出牌思考时间（放慢节奏，方便玩家看清上一手）
+const AI_JITTER = 400;      // 随机浮动，避免节奏机械
+const AI_DIFFICULTIES = ['easy', 'normal', 'hard'];
 const ROOM_KEEP_MS = 30000; // 结算后房间保留时间
+const BID_TIMEOUT = 15000;  // 叫分超时
+const PLAY_TIMEOUT = 25000; // 出牌超时
 
 const RANK_LABEL = {
   3: '3', 4: '4', 5: '5', 6: '6', 7: '7', 8: '8', 9: '9', 10: '10',
@@ -32,6 +39,27 @@ const SUITS = [
 ];
 
 const AI_NAMES = ['小智', '小美', '小刚'];
+
+function randomAIDifficulty() {
+  return AI_DIFFICULTIES[Math.floor(Math.random() * AI_DIFFICULTIES.length)];
+}
+
+function getSeatDifficulty(room, seat) {
+  const info = room.seats[seat];
+  return info && info.difficulty ? info.difficulty : 'normal';
+}
+
+function aiBidWant(hand, highestBid, difficulty) {
+  const strength = aiBidScore(hand);
+  const thresholds = difficulty === 'easy' ? [1, 3, 5]
+    : difficulty === 'hard' ? [4, 6, 8] : [3, 5, 7];
+  let want = 0;
+  if (strength >= thresholds[2]) want = 3;
+  else if (strength >= thresholds[1]) want = 2;
+  else if (strength >= thresholds[0]) want = 1;
+  if (want <= highestBid) want = 0;
+  return want;
+}
 
 function createDeck() {
   const cards = [];
@@ -96,23 +124,66 @@ function classify(cards) {
     if (triple && pair) return { type: 'triple2', len: 5, rank: triple[0] };
   }
 
-  const consecutive = (len) => {
-    for (let i = 1; i < entries.length; i += 1) {
-      if (entries[i][0] !== entries[i - 1][0] + 1) return false;
+  // 四带二：四张 + 两张单牌（允许一对，不能带王炸）
+  if (n === 6 && distinct >= 2) {
+    const four = entries.find((e) => e[1] === 4);
+    if (four) {
+      const rest = cards.filter((c) => c.rank !== four[0]);
+      const rocketWing = rest.length === 2
+        && rest.some((c) => c.rank === 16) && rest.some((c) => c.rank === 17);
+      if (!rocketWing) return { type: 'four2', len: 6, rank: four[0] };
     }
-    return entries.length === len;
+  }
+
+  // 四带两对：四张 + 两个对子
+  if (n === 8 && distinct === 3) {
+    const four = entries.find((e) => e[1] === 4);
+    if (four && entries.filter((e) => e[0] !== four[0]).every((e) => e[1] === 2)) {
+      return { type: 'four2pairs', len: 8, rank: four[0] };
+    }
+  }
+
+  const consecutive = (list) => {
+    for (let i = 1; i < list.length; i += 1) {
+      if (list[i][0] !== list[i - 1][0] + 1) return false;
+    }
+    return true;
   };
 
-  if (n >= 5 && distinct === n && maxRank <= 14 && consecutive(n)) {
+  if (n >= 5 && distinct === n && maxRank <= 14 && consecutive(entries)) {
     return { type: 'straight', len: n, rank: maxRank };
   }
   if (n >= 6 && n % 2 === 0 && distinct === n / 2 && maxRank <= 14
-    && entries.every((e) => e[1] === 2) && consecutive(distinct)) {
+    && entries.every((e) => e[1] === 2) && consecutive(entries)) {
     return { type: 'pairs', len: n, rank: maxRank };
   }
   if (n >= 6 && n % 3 === 0 && distinct === n / 3 && maxRank <= 14
-    && entries.every((e) => e[1] === 3) && consecutive(distinct)) {
+    && entries.every((e) => e[1] === 3) && consecutive(entries)) {
     return { type: 'plane', len: n, rank: maxRank };
+  }
+
+  // 飞机带翅膀：连续 k 个纯三张（2/王不可入飞机）+ k 张单牌 或 k 个对子
+  for (const wingMode of [1, 2]) {
+    const unit = wingMode === 1 ? 4 : 5;
+    if (n % unit !== 0) continue;
+    const k = n / unit;
+    if (k < 2) continue;
+    const triples = entries.filter((e) => e[0] <= 14 && e[1] === 3);
+    for (let i = 0; i + k <= triples.length; i += 1) {
+      const seq = triples.slice(i, i + k);
+      if (!consecutive(seq)) continue;
+      const seqRanks = new Set(seq.map((e) => e[0]));
+      const leftover = entries.filter((e) => !seqRanks.has(e[0]));
+      if (wingMode === 2) {
+        if (leftover.length !== k || !leftover.every((e) => e[1] === 2)) continue;
+      } else {
+        const wingCount = leftover.reduce((sum, e) => sum + e[1], 0);
+        if (wingCount !== k) continue;
+        // 翅膀不能同时是大小王（王炸不能拆开带）
+        if (leftover.some((e) => e[0] === 16) && leftover.some((e) => e[0] === 17)) continue;
+      }
+      return { type: wingMode === 1 ? 'plane1' : 'plane2', len: n, rank: seq[seq.length - 1][0] };
+    }
   }
 
   return null;
@@ -175,6 +246,28 @@ function generatePlays(hand) {
     }
   }
 
+  // 四带二 / 四带两对
+  for (const rank of ranks) {
+    const four = byRank.get(rank);
+    if (!four || four.length < 4) continue;
+    const rest = hand
+      .filter((c) => c.rank !== rank)
+      .sort((a, b) => a.rank - b.rank);
+    if (rest.length >= 2) {
+      const wings = rest.slice(0, 2);
+      const rocketWing = wings.some((c) => c.rank === 16) && wings.some((c) => c.rank === 17);
+      if (!rocketWing) push([...four.slice(0, 4), ...wings]);
+    }
+    const pairRanks = ranks.filter((r) => r !== rank && byRank.get(r).length >= 2);
+    if (pairRanks.length >= 2) {
+      push([
+        ...four.slice(0, 4),
+        ...byRank.get(pairRanks[0]).slice(0, 2),
+        ...byRank.get(pairRanks[1]).slice(0, 2),
+      ]);
+    }
+  }
+
   // 顺子（3~A，长度 ≥5）
   for (let start = 3; start <= 10; start += 1) {
     for (let len = 5; start + len - 1 <= 14; len += 1) {
@@ -214,6 +307,39 @@ function generatePlays(hand) {
     }
   }
 
+  // 飞机带翅膀（AI 只取最小翅膀，避免组合爆炸；用于跟牌与一手走完）
+  for (let start = 3; start <= 13; start += 1) {
+    for (let len = 2; start + len - 1 <= 14; len += 1) {
+      const seqRanks = [];
+      let ok = true;
+      for (let r = start; r < start + len; r += 1) {
+        const list = byRank.get(r);
+        if (!list || list.length !== 3) { ok = false; break; }
+        seqRanks.push(r);
+      }
+      if (!ok) continue;
+      const seqCards = [];
+      seqRanks.forEach((r) => seqCards.push(...byRank.get(r).slice(0, 3)));
+      const rest = hand
+        .filter((c) => !seqRanks.includes(c.rank))
+        .sort((a, b) => a.rank - b.rank);
+
+      // 带单
+      if (rest.length >= len) {
+        const wings = rest.slice(0, len);
+        const rocketWing = wings.some((c) => c.rank === 16) && wings.some((c) => c.rank === 17);
+        if (!rocketWing) push([...seqCards, ...wings]);
+      }
+      // 带对
+      const pairGroups = ranks
+        .filter((r) => !seqRanks.includes(r) && byRank.get(r).length >= 2)
+        .map((r) => byRank.get(r).slice(0, 2));
+      if (pairGroups.length >= len) {
+        push([...seqCards, ...pairGroups.slice(0, len).flat()]);
+      }
+    }
+  }
+
   return plays;
 }
 
@@ -239,6 +365,7 @@ function aiChoosePlay(room, seat) {
   const hand = room.hands[seat];
   const plays = generatePlays(hand);
   const last = room.lastPlay;
+  const difficulty = getSeatDifficulty(room, seat);
 
   const finish = plays.find((p) => p.cards.length === hand.length
     && (!last || beats(p.combo, last.combo)));
@@ -246,15 +373,29 @@ function aiChoosePlay(room, seat) {
 
   if (!last) {
     const normal = plays.filter((p) => p.combo.type !== 'bomb' && p.combo.type !== 'rocket');
+    if (!normal.length) {
+      const pick = plays.slice().sort((a, b) => a.combo.rank - b.combo.rank)[0];
+      return pick ? pick.cards : [hand[0]];
+    }
+    if (difficulty === 'easy') {
+      // 简单 AI：偏爱先甩小牌，偶尔拆牌乱出
+      const small = normal.filter((p) => p.cards.length <= 2);
+      const pool = small.length ? small : normal;
+      return pool[Math.floor(Math.random() * pool.length)].cards;
+    }
     normal.sort((a, b) => b.cards.length - a.cards.length || a.combo.rank - b.combo.rank);
-    const pick = normal[0] || plays.sort((a, b) => a.combo.rank - b.combo.rank)[0];
-    return pick ? pick.cards : [hand[0]];
+    return normal[0].cards;
   }
 
   const iAmFarmer = seat !== room.landlordSeat;
   const lastIsFarmer = last.seat !== room.landlordSeat;
-  // 农民不压自己的队友
-  if (iAmFarmer && lastIsFarmer) return null;
+  // 农民一般不压自己的队友；但地主只剩 1~2 张且能接住队友的牌时，用普通牌顶住，防止地主顺过
+  if (iAmFarmer && lastIsFarmer) {
+    if (difficulty === 'easy') return null;
+    const landlordCards = room.hands[room.landlordSeat].length;
+    const landlordCanFinish = (landlordCards === 1 && last.cards.length === 1) || landlordCards === 2;
+    if (!landlordCanFinish) return null;
+  }
 
   const beaters = plays.filter((p) => beats(p.combo, last.combo));
   if (!beaters.length) return null;
@@ -262,22 +403,72 @@ function aiChoosePlay(room, seat) {
   const normals = beaters
     .filter((p) => p.combo.type !== 'bomb' && p.combo.type !== 'rocket')
     .sort((a, b) => a.combo.rank - b.combo.rank || a.cards.length - b.cards.length);
-  if (normals.length) return normals[0].cards;
+  if (normals.length) {
+    if (difficulty === 'easy') {
+      // 简单 AI：有一定概率犹豫不出，出牌也会在候选里随机
+      if (Math.random() < 0.3) return null;
+      const pool = normals.slice(0, Math.min(3, normals.length));
+      return pool[Math.floor(Math.random() * pool.length)].cards;
+    }
+    return normals[0].cards;
+  }
 
-  // 只剩炸弹/王炸：地主快出完或对手出的是炸弹时才用
-  const landlordLow = room.hands[room.landlordSeat].length <= 2;
-  if (landlordLow || last.combo.type === 'bomb') {
+  // 不炸队友
+  if (iAmFarmer && lastIsFarmer) return null;
+
+  // 只剩炸弹/王炸：对手快出完、或对方出了炸弹/王炸时才用
+  const opponentSeats = iAmFarmer
+    ? [room.landlordSeat]
+    : [0, 1, 2].filter((i) => i !== seat);
+  const opponentLow = opponentSeats.some((i) => (room.hands[i] || []).length <= (difficulty === 'easy' ? 1 : 2));
+  if (opponentLow || last.combo.type === 'bomb' || last.combo.type === 'rocket') {
+    if (difficulty === 'easy' && Math.random() < 0.4) return null;
     return beaters.sort((a, b) => a.combo.rank - b.combo.rank)[0].cards;
   }
   return null;
 }
 
+/** 给当前玩家生成候选提示（由小到大，优先非炸弹） */
+function computeHints(room, seat) {
+  const hand = room.hands[seat] || [];
+  const plays = generatePlays(hand);
+  const last = room.lastPlay;
+  let candidates;
+  if (last) {
+    candidates = plays.filter((p) => beats(p.combo, last.combo));
+    candidates.sort((a, b) => {
+      const aBomb = a.combo.type === 'bomb' || a.combo.type === 'rocket' ? 1 : 0;
+      const bBomb = b.combo.type === 'bomb' || b.combo.type === 'rocket' ? 1 : 0;
+      return aBomb - bBomb || a.combo.rank - b.combo.rank || a.cards.length - b.cards.length;
+    });
+  } else {
+    candidates = plays.filter((p) => p.combo.type !== 'bomb' && p.combo.type !== 'rocket');
+    candidates.sort((a, b) => a.combo.rank - b.combo.rank || a.cards.length - b.cards.length);
+  }
+  const seen = new Set();
+  const hints = [];
+  for (const p of candidates) {
+    const key = `${p.combo.type}:${p.cards.map((c) => c.id).sort().join(',')}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    hints.push(p.cards.map((c) => c.id));
+    if (hints.length >= 8) break;
+  }
+  // 先手时至少提示一张最小单牌
+  if (!hints.length && !last && hand.length) {
+    const lowest = sortDesc(hand)[hand.length - 1];
+    hints.push([lowest.id]);
+  }
+  return hints;
+}
+
 class DouDiZhuManager {
-  constructor({ userManager, logger, accountManager, gameManager } = {}) {
+  constructor({ userManager, logger, accountManager, gameManager, achievementManager } = {}) {
     this.userManager = userManager;
     this.logger = logger || console;
     this.accountManager = accountManager || null;
     this.gameManager = gameManager || null;
+    this.achievementManager = achievementManager || null;
     this.queue = [];
     this.rooms = new Map();
     this.accountRoom = new Map();
@@ -297,6 +488,7 @@ class DouDiZhuManager {
     socket.on('ddz_bid', (data) => this.handleBid(socket, data));
     socket.on('ddz_play', (data) => this.handlePlay(socket, data));
     socket.on('ddz_pass', () => this.handlePass(socket));
+    socket.on('ddz_set_trustee', (data) => this.handleSetTrustee(socket, data));
     socket.on('ddz_leave', () => this.handleLeave(socket));
     socket.on('disconnect', () => this.handleSocketClose(socket));
   }
@@ -332,10 +524,18 @@ class DouDiZhuManager {
     return roomId ? this.rooms.get(roomId) : null;
   }
 
-  /** 仍有进行中的房间：直接把玩家送回牌桌（重新匹配 / 提前开始时的兜底） */
+  /** 仍有进行中的房间：直接把玩家送回牌桌（重新匹配 / 提前开始 / 断线重连） */
   rejoinRoom(socket, room, accountId) {
     const seat = room.seats.findIndex((s) => s.accountId === accountId);
     if (seat < 0) return false;
+    const player = room.seats[seat];
+    if (player.offline) {
+      player.offline = false;
+      room.turnToken += 1;
+      this.touchTurn(room);
+      this.emitState(room);
+      this.scheduleAI(room);
+    }
     this.send(socket, 'ddz_match_success', { roomId: room.id, seat });
     this.sendSocketState(socket, room, seat);
     return true;
@@ -438,7 +638,24 @@ class DouDiZhuManager {
     this.send(socket, 'ddz_cancelled', {});
   }
 
+  touchTurn(room) {
+    if (!room) return;
+    room.lastActionAt = Date.now();
+    if (room.phase === 'ended') {
+      room.turnDeadline = 0;
+      return;
+    }
+    room.turnDeadline = Date.now() + (room.phase === 'bid' ? BID_TIMEOUT : PLAY_TIMEOUT);
+  }
+
+  isAutoSeat(seat) {
+    return !!seat && (seat.isAI || seat.offline || seat.trustee);
+  }
+
   tick() {
+    for (const room of [...this.rooms.values()]) {
+      this.checkTurnTimeout(room);
+    }
     if (!this.queue.length) return;
     const oldest = this.queue[0];
     if (Date.now() - oldest.joinedAt >= AI_FILL_DELAY) {
@@ -449,6 +666,33 @@ class DouDiZhuManager {
       return;
     }
     this.tryStartRoom();
+  }
+
+  /** 真人回合超时：叫分自动不叫，出牌能过则过，否则打最小单张 */
+  checkTurnTimeout(room) {
+    if (!room || room.phase === 'ended' || !room.turnDeadline) return;
+    if (Date.now() < room.turnDeadline) return;
+    const seat = room.seats[room.currentSeat];
+    if (!seat) return;
+    if (this.isAutoSeat(seat)) {
+      // AI / 离线 / 托管由 scheduleAI 负责，这里只做卡死兜底
+      this.aiAct(room);
+      return;
+    }
+    if (room.phase === 'bid') {
+      this.applyBid(room, room.currentSeat, 0);
+    } else if (room.phase === 'play') {
+      const canPass = room.lastPlay && room.lastPlay.seat !== room.currentSeat;
+      if (canPass) {
+        this.applyPass(room, room.currentSeat);
+      } else {
+        const hand = sortDesc(room.hands[room.currentSeat]);
+        const card = hand[hand.length - 1];
+        this.applyPlay(room, room.currentSeat, [card], classify([card]));
+      }
+    }
+    this.emitState(room);
+    this.scheduleAI(room);
   }
 
   tryStartRoom() {
@@ -467,6 +711,8 @@ class DouDiZhuManager {
       accountId: h.accountId,
       nickname: h.nickname || `玩家${index + 1}`,
       isAI: false,
+      offline: false,
+      trustee: false,
       seat: index,
     }));
     while (seats.length < 3) {
@@ -475,6 +721,9 @@ class DouDiZhuManager {
         accountId: null,
         nickname: `AI ${AI_NAMES[index % AI_NAMES.length]}`,
         isAI: true,
+        difficulty: randomAIDifficulty(),
+        offline: false,
+        trustee: false,
         seat: index,
       });
     }
@@ -493,14 +742,27 @@ class DouDiZhuManager {
       landlordSeat: -1,
       currentSeat: Math.floor(Math.random() * 3),
       bids: [],
+      highestBid: 0,
+      highestBidSeat: -1,
+      bidScore: 0,
+      multiplier: 1,
+      redealCount: 0,
+      playedCards: [],
+      playCounts: [0, 0, 0],
+      playerBombs: [0, 0, 0],
+      lastAction: null,
       lastPlay: null,
       passCount: 0,
       turnToken: 0,
       winnerSeat: -1,
       landlordWin: false,
+      spring: false,
+      antiSpring: false,
       createdAt: Date.now(),
       lastActionAt: Date.now(),
+      turnDeadline: 0,
     };
+    this.touchTurn(room);
 
     this.rooms.set(roomId, room);
     seats.forEach((s) => {
@@ -533,9 +795,20 @@ class DouDiZhuManager {
     const room = this.getRoomByAccount(user.accountId);
     if (room) {
       const seat = room.seats.findIndex((s) => s.accountId === user.accountId);
-      // 掉线后座位已被 AI 托管：按「无房间」处理，引导客户端重新匹配
-      if (seat >= 0) this.sendSocketState(socket, room, seat);
-      else this.send(socket, 'ddz_no_room', {});
+      if (seat >= 0) {
+        const player = room.seats[seat];
+        // 断线重连：恢复在线状态并交还操作权（手动托管则保持托管）
+        if (player.offline) {
+          player.offline = false;
+          room.turnToken += 1;
+          this.touchTurn(room);
+          this.emitState(room);
+          this.scheduleAI(room);
+        }
+        this.sendSocketState(socket, room, seat);
+      } else {
+        this.send(socket, 'ddz_no_room', {});
+      }
     } else {
       this.send(socket, 'ddz_no_room', {});
     }
@@ -546,9 +819,14 @@ class DouDiZhuManager {
       seat: index,
       name: s.nickname,
       isAI: s.isAI,
+      aiDifficulty: s.isAI ? (s.difficulty || 'normal') : null,
+      offline: !!s.offline,
+      trustee: !!s.trustee,
       cards: room.hands[index].length,
       landlord: index === room.landlordSeat,
     }));
+    const yourTurn = room.phase !== 'ended' && room.currentSeat === seat;
+    const selfSeat = room.seats[seat];
     return {
       roomId: room.id,
       seat,
@@ -559,6 +837,14 @@ class DouDiZhuManager {
       bottom: room.landlordSeat >= 0 ? room.bottom : null,
       players,
       bids: room.bids.slice(),
+      highestBid: room.highestBid,
+      bidScore: room.bidScore,
+      multiplier: room.multiplier,
+      redealCount: room.redealCount,
+      spring: !!room.spring,
+      antiSpring: !!room.antiSpring,
+      playedCards: room.playedCards,
+      selfTrustee: !!selfSeat?.trustee,
       lastPlay: room.lastPlay
         ? {
           seat: room.lastPlay.seat,
@@ -567,8 +853,11 @@ class DouDiZhuManager {
           type: room.lastPlay.combo.type,
         }
         : null,
-      yourTurn: room.phase !== 'ended' && room.currentSeat === seat,
+      lastAction: room.lastAction ? { ...room.lastAction } : null,
+      yourTurn,
       canPass: room.phase === 'play' && !!room.lastPlay && room.lastPlay.seat !== seat,
+      hintPlays: yourTurn && room.phase === 'play' ? computeHints(room, seat) : [],
+      turnRemainingMs: room.turnDeadline ? Math.max(0, room.turnDeadline - Date.now()) : 0,
       winnerSeat: room.winnerSeat,
       landlordWin: room.landlordWin,
     };
@@ -586,7 +875,7 @@ class DouDiZhuManager {
     });
   }
 
-  // ==================== 叫地主 ====================
+  // ==================== 叫分 / 地主 ====================
 
   handleBid(socket, data) {
     const user = this.resolveAccount(socket);
@@ -597,36 +886,88 @@ class DouDiZhuManager {
     if (room.phase !== 'bid') return this.fail(socket, '现在不能叫地主');
     if (room.currentSeat !== seat) return this.fail(socket, '还没轮到你');
 
-    this.applyBid(room, seat, !!data?.call);
+    const raw = data?.score !== undefined ? Number(data.score) : (data?.call ? 1 : 0);
+    const score = Number.isInteger(raw) ? raw : -1;
+    if (score < 0 || score > 3) return this.fail(socket, '叫分无效');
+    if (score > 0 && score <= room.highestBid) {
+      return this.fail(socket, `叫分必须高于当前的 ${room.highestBid} 分`);
+    }
+
+    this.applyBid(room, seat, score);
     this.emitState(room);
     this.scheduleAI(room);
   }
 
-  applyBid(room, seat, call) {
-    room.bids.push({ seat, call });
+  applyBid(room, seat, score) {
+    const safeScore = Math.max(0, Math.min(3, Number(score) || 0));
+    room.bids.push({ seat, score: safeScore });
     room.lastActionAt = Date.now();
+    if (safeScore > room.highestBid) {
+      room.highestBid = safeScore;
+      room.highestBidSeat = seat;
+    }
 
-    if (call) {
-      this.assignLandlord(room, seat);
+    if (safeScore === 3) {
+      this.assignLandlord(room, seat, 3);
       return;
     }
     if (room.bids.length >= 3) {
-      this.assignLandlord(room, room.bids[0].seat);
+      if (room.highestBidSeat >= 0) {
+        this.assignLandlord(room, room.highestBidSeat, room.highestBid);
+      } else {
+        this.redealRoom(room);
+      }
       return;
     }
     room.currentSeat = nextSeat(seat);
     room.turnToken += 1;
+    this.touchTurn(room);
   }
 
-  assignLandlord(room, seat) {
+  /** 三家都不叫：重新洗牌发牌；连续流局时兜底指定地主，避免无限循环 */
+  redealRoom(room) {
+    const deck = shuffle(createDeck());
+    const hands = [[], [], []];
+    for (let i = 0; i < 51; i += 1) hands[i % 3].push(deck[i]);
+    room.hands = hands.map(sortDesc);
+    room.bottom = sortDesc(deck.slice(51, 54));
+    room.bids = [];
+    room.highestBid = 0;
+    room.highestBidSeat = -1;
+    room.landlordSeat = -1;
+    room.bidScore = 0;
+    room.multiplier = 1;
+    room.playedCards = [];
+    room.playCounts = [0, 0, 0];
+    room.playerBombs = [0, 0, 0];
+    room.lastAction = null;
+    room.lastPlay = null;
+    room.passCount = 0;
+    room.redealCount = (room.redealCount || 0) + 1;
+    room.turnToken += 1;
+    room.lastActionAt = Date.now();
+
+    if (room.redealCount >= 3) {
+      const seat = Math.floor(Math.random() * 3);
+      this.assignLandlord(room, seat, 1);
+      return;
+    }
+    room.currentSeat = Math.floor(Math.random() * 3);
+    this.touchTurn(room);
+  }
+
+  assignLandlord(room, seat, bidScore = 1) {
     room.landlordSeat = seat;
+    room.bidScore = bidScore;
+    room.multiplier = bidScore || 1;
     room.hands[seat] = sortDesc([...room.hands[seat], ...room.bottom]);
     room.phase = 'play';
     room.currentSeat = seat;
     room.lastPlay = null;
+    room.lastAction = null;
     room.passCount = 0;
     room.turnToken += 1;
-    room.lastActionAt = Date.now();
+    this.touchTurn(room);
   }
 
   // ==================== 出牌 ====================
@@ -650,7 +991,7 @@ class DouDiZhuManager {
     if (cards.some((c) => !c)) return this.fail(socket, '手牌中没有这些牌');
 
     const combo = classify(cards);
-    if (!combo) return this.fail(socket, '牌型不合法（暂不支持四带二/飞机带翅膀）');
+    if (!combo) return this.fail(socket, '牌型不合法');
     if (room.lastPlay && !beats(combo, room.lastPlay.combo)) {
       return this.fail(socket, '管不上上家的牌');
     }
@@ -664,6 +1005,13 @@ class DouDiZhuManager {
     const ids = new Set(cards.map((c) => c.id));
     room.hands[seat] = room.hands[seat].filter((c) => !ids.has(c.id));
     room.lastPlay = { seat, cards: sortDesc(cards), combo };
+    room.lastAction = { seat, pass: false };
+    room.playedCards.push(...cards);
+    room.playCounts[seat] = (room.playCounts[seat] || 0) + 1;
+    if (combo.type === 'bomb' || combo.type === 'rocket') {
+      room.multiplier *= 2;
+      room.playerBombs[seat] = (room.playerBombs[seat] || 0) + 1;
+    }
     room.passCount = 0;
     room.lastActionAt = Date.now();
 
@@ -673,6 +1021,7 @@ class DouDiZhuManager {
     }
     room.currentSeat = nextSeat(seat);
     room.turnToken += 1;
+    this.touchTurn(room);
   }
 
   handlePass(socket) {
@@ -694,13 +1043,14 @@ class DouDiZhuManager {
 
   applyPass(room, seat) {
     room.passCount += 1;
+    room.lastAction = { seat, pass: true };
     if (room.passCount >= 2) {
       room.lastPlay = null;
       room.passCount = 0;
     }
     room.currentSeat = nextSeat(seat);
     room.turnToken += 1;
-    room.lastActionAt = Date.now();
+    this.touchTurn(room);
   }
 
   // ==================== AI ====================
@@ -708,22 +1058,26 @@ class DouDiZhuManager {
   scheduleAI(room) {
     if (!room || room.phase === 'ended') return;
     const seat = room.seats[room.currentSeat];
-    if (!seat || !seat.isAI) return;
+    if (!seat || !this.isAutoSeat(seat)) return;
     const token = room.turnToken;
+    const difficulty = seat.difficulty || 'normal';
+    const factor = difficulty === 'easy' ? 0.8 : difficulty === 'hard' ? 1.15 : 1;
+    const base = room.phase === 'bid' ? AI_BID_DELAY : AI_PLAY_DELAY;
+    const delay = Math.round(base * factor) + Math.floor(Math.random() * AI_JITTER);
     setTimeout(() => {
       if (room.phase === 'ended' || room.turnToken !== token) return;
       this.aiAct(room);
-    }, AI_ACT_DELAY);
+    }, delay);
   }
 
   aiAct(room) {
     const seat = room.currentSeat;
     if (room.phase === 'bid') {
       const hand = room.hands[seat];
-      let call = aiBidScore(hand) >= 5;
-      // 前两家都不叫时，最后一家必须叫，避免无限流局
-      if (!call && room.bids.length === 2 && !room.bids.some((b) => b.call)) call = true;
-      this.applyBid(room, seat, call);
+      let want = aiBidWant(hand, room.highestBid, getSeatDifficulty(room, seat));
+      // 前两家都不叫时，最后一家 AI 保底叫 1 分，减少无效流局
+      if (want === 0 && room.bids.length === 2 && room.highestBid === 0) want = 1;
+      this.applyBid(room, seat, want);
     } else if (room.phase === 'play') {
       const cards = aiChoosePlay(room, seat);
       if (cards) {
@@ -745,6 +1099,12 @@ class DouDiZhuManager {
     room.landlordWin = winnerSeat === room.landlordSeat;
     room.lastActionAt = Date.now();
     room.turnToken += 1;
+    room.turnDeadline = 0;
+
+    const farmers = [0, 1, 2].filter((i) => i !== room.landlordSeat);
+    room.spring = room.landlordWin && farmers.every((i) => (room.playCounts[i] || 0) === 0);
+    room.antiSpring = !room.landlordWin && (room.playCounts[room.landlordSeat] || 0) <= 1;
+    if (room.spring || room.antiSpring) room.multiplier *= 2;
 
     const payload = {
       roomId: room.id,
@@ -752,7 +1112,19 @@ class DouDiZhuManager {
       winnerName: room.seats[winnerSeat].nickname,
       landlordSeat: room.landlordSeat,
       landlordWin: room.landlordWin,
+      multiplier: room.multiplier,
+      bidScore: room.bidScore,
+      spring: room.spring,
+      antiSpring: room.antiSpring,
+      bottom: room.bottom,
       hands: room.hands,
+      players: room.seats.map((p, index) => ({
+        seat: index,
+        name: p.nickname,
+        isAI: p.isAI,
+        aiDifficulty: p.isAI ? (p.difficulty || 'normal') : null,
+        landlord: index === room.landlordSeat,
+      })),
     };
     room.seats.forEach((s, index) => {
       if (s.isAI) return;
@@ -813,17 +1185,120 @@ class DouDiZhuManager {
         isLandlord,
         win,
         result: win ? 'win' : 'loss',
+        bidScore: room.bidScore,
+        multiplier: room.multiplier,
+        spring: !!room.spring,
+        antiSpring: !!room.antiSpring,
+        bombsPlayed: room.playerBombs?.[index] || 0,
         startTime: room.createdAt,
         endTime,
         duration,
         savedAt: endTime,
       };
 
+      const extra = {
+        isLandlord,
+        spring: isLandlord && !!room.spring,
+        antiSpring: !isLandlord && !!room.antiSpring,
+        bombCount: room.playerBombs?.[index] || 0,
+        multiplier: room.multiplier || 1,
+      };
+
       await dataStore.add('games', record);
       if (this.accountManager?.updateGameStats) {
-        await this.accountManager.updateGameStats(seat.accountId, win ? 'win' : 'loss', 'doudizhu', false, null, duration);
+        await this.accountManager.updateGameStats(
+          seat.accountId, win ? 'win' : 'loss', 'doudizhu', false, null, duration, extra,
+        );
       }
+      await this.checkDdzAchievements(seat.accountId, win ? 'win' : 'loss', duration);
     }));
+  }
+
+  /** 斗地主结算后检查成就（通用成就 + 斗地主专属成就） */
+  async checkDdzAchievements(accountId, result, duration) {
+    if (!this.achievementManager?.checkAchievements || !this.accountManager?.getAccount) return;
+    try {
+      const account = await this.accountManager.getAccount(accountId);
+      if (!account) return;
+      const games = account.games || {};
+      const mapFields = {
+        wins: 'gameTypeWins',
+        totalGames: 'gameTypeGames',
+        landlordWins: 'gameTypeLandlordWins',
+        farmerWins: 'gameTypeFarmerWins',
+        springCount: 'gameTypeSprings',
+        antiSpringCount: 'gameTypeAntiSprings',
+        bombCount: 'gameTypeBombs',
+        maxMultiplier: 'gameTypeMaxMultiplier',
+      };
+      const stats = {
+        gameTypeWins: {},
+        gameTypeGames: {},
+        gameTypeLandlordWins: {},
+        gameTypeFarmerWins: {},
+        gameTypeSprings: {},
+        gameTypeAntiSprings: {},
+        gameTypeBombs: {},
+        gameTypeMaxMultiplier: {},
+      };
+      let bestStreak = 0;
+      let bestMaxStreak = 0;
+      for (const [key, g] of Object.entries(games)) {
+        bestStreak = Math.max(bestStreak, g.streak || 0);
+        bestMaxStreak = Math.max(bestMaxStreak, g.maxStreak || 0);
+        for (const [field, bucket] of Object.entries(mapFields)) {
+          stats[bucket][key] = g[field] || 0;
+        }
+      }
+
+      let level = account.account?.profile?.level || 1;
+      if (account.account?.profile?.exp !== undefined
+        && this.accountManager.getExpForLevel && this.accountManager.getMaxLevel) {
+        let exp = account.account.profile.exp;
+        level = 1;
+        while (level < this.accountManager.getMaxLevel() && exp >= this.accountManager.getExpForLevel(level + 1)) {
+          exp -= this.accountManager.getExpForLevel(level + 1);
+          level += 1;
+        }
+      }
+
+      const now = new Date();
+      const hour = now.getHours();
+      const day = now.getDay();
+      const durationMs = Number(duration) || 0;
+      const stat = account.stats || {};
+      const payload = {
+        ...stat,
+        ...(stat.flags || {}),
+        ...(account.account?.activity || {}),
+        ...stats,
+        nightGame: hour >= 2 && hour <= 6,
+        weekendGame: day === 0 || day === 6,
+        level,
+        streak: bestStreak,
+        maxStreak: bestMaxStreak,
+        result,
+        maxMoves: 9999,
+        quickGame: durationMs > 0 && durationMs <= 5 * 60 * 1000,
+        slowGame: durationMs >= 15 * 60 * 1000,
+        gameDuration: durationMs / 60000,
+        allGameTypes: Object.keys(games).filter((k) => (games[k].totalGames || 0) > 0).length >= 3,
+        singleGameType: Object.keys(games).filter((k) => (games[k].totalGames || 0) > 0).length === 1
+          && (stat.totalGames || 0) > 1,
+        wins: stat.totalWins || 0,
+        losses: stat.totalLosses || 0,
+        draws: stat.totalDraws || 0,
+        silentWin: false,
+        lonerWin: false,
+      };
+      const unlocked = await this.achievementManager.checkAchievements(accountId, payload);
+      if (unlocked.length > 0) {
+        const socket = this.getSocket(accountId);
+        if (socket) this.send(socket, 'achievements_unlocked', { achievements: unlocked });
+      }
+    } catch (err) {
+      this.logger.warn?.('斗地主成就检查失败', { accountId, error: err.message });
+    }
   }
 
   removeRoom(room) {
@@ -836,7 +1311,26 @@ class DouDiZhuManager {
     });
   }
 
-  // ==================== 离开 / 断线 ====================
+  // ==================== 离开 / 断线 / 托管 ====================
+
+  handleSetTrustee(socket, data) {
+    const user = this.resolveAccount(socket);
+    if (!user) return;
+    const room = this.getRoomByAccount(user.accountId);
+    if (!room) return this.fail(socket, '当前不在对局中');
+    if (room.phase === 'ended') return this.fail(socket, '对局已结束');
+    const seat = room.seats.findIndex((s) => s.accountId === user.accountId);
+    if (seat < 0) return this.fail(socket, '当前不在对局中');
+
+    const want = data?.trustee !== false;
+    room.seats[seat].trustee = want;
+    if (room.currentSeat === seat) {
+      room.turnToken += 1;
+      this.touchTurn(room);
+      this.scheduleAI(room);
+    }
+    this.emitState(room);
+  }
 
   handleLeave(socket) {
     const user = this.resolveAccount(socket);
@@ -864,11 +1358,21 @@ class DouDiZhuManager {
 
     const room = this.getRoomByAccount(accountId);
     if (room && room.phase !== 'ended') {
-      this.replaceWithAI(room, accountId);
+      const seatIndex = room.seats.findIndex((s) => s.accountId === accountId);
+      if (seatIndex < 0) return;
+      const seat = room.seats[seatIndex];
+      // 断线不解除座位绑定：保留重连入口，期间由 AI 代打
+      seat.offline = true;
+      if (room.currentSeat === seatIndex) {
+        room.turnToken += 1;
+        this.touchTurn(room);
+        this.scheduleAI(room);
+      }
+      this.emitState(room);
     }
   }
 
-  /** 玩家离开后由 AI 接管，保证另外两家能继续打完 */
+  /** 玩家主动离开后由 AI 接管，保证另外两家能继续打完 */
   replaceWithAI(room, accountId) {
     const seat = room.seats.findIndex((s) => s.accountId === accountId);
     if (seat < 0) return;
@@ -879,11 +1383,15 @@ class DouDiZhuManager {
       accountId: null,
       nickname: `${room.seats[seat].nickname}（托管）`,
       isAI: true,
+      difficulty: 'normal',
+      offline: false,
+      trustee: false,
       seat,
     };
     // 如果正好轮到该玩家，立刻交给 AI 行动
     if (room.currentSeat === seat && room.phase !== 'ended') {
       room.turnToken += 1;
+      this.touchTurn(room);
       this.scheduleAI(room);
     }
     this.emitState(room);
@@ -896,6 +1404,7 @@ module.exports = {
   classify,
   beats,
   generatePlays,
+  computeHints,
   aiChoosePlay,
   aiBidScore,
 };
