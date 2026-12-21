@@ -13,6 +13,19 @@ import { go } from '../../core/router.js';
 
 let status = 'idle'; // idle | loading | done
 let queued = false;
+let pendingPopupList = null;
+
+// 与其他全局弹窗（如更新差异弹窗）共用单实例 modal，被占用时排队等待
+function showPendingPopup() {
+  if (!pendingPopupList) return;
+  if (modal.isOpen()) {
+    setTimeout(showPendingPopup, 300);
+    return;
+  }
+  const list = pendingPopupList;
+  pendingPopupList = null;
+  showPopup(list);
+}
 
 function showPopup(popupList) {
   // 关闭弹窗时记录已读，一次性 / 周期弹窗据此控制下次访问是否再弹
@@ -98,7 +111,10 @@ async function tryShowPopup() {
     const popupList = Array.isArray(res?.data) ? res.data : [];
     // 无论有没有需要弹的公告，本次访问都只检查一次
     status = 'done';
-    if (popupList.length) showPopup(popupList);
+    if (popupList.length) {
+      pendingPopupList = popupList;
+      showPendingPopup();
+    }
   } catch (e) {
     // 本次访问不再反复请求，避免路由切换时重复报错/弹窗
     status = 'done';

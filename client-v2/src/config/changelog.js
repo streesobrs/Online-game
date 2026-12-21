@@ -3,10 +3,19 @@
  *
  * 生成命令：npm run changelog
  * 数据源：git 提交记录（遵循 .trae/rules/git-commit-message.md 提交规范）
- * 生成时间：2026-12-21T14:35:08.769+08:00
+ * 生成时间：2026-12-21T14:42:37.253+08:00
  */
 
 export const CHANGELOG = [
+  {
+    "tag": "Build 929",
+    "name": "新增登录态失效统一处理机制",
+    "type": "feat",
+    "scope": "全端",
+    "hash": "55002cf",
+    "publishedAt": "2026-12-21T14:36:59+08:00",
+    "body": "### 后端改动\n- 新增客户端 Token 失效时的 session_expired 事件推送\n- 处理连接时携带无效 Token 的情况，明确通知重新登录\n\n### 前端改动\n- 新增 session 管理模块，统一处理登录态失效逻辑\n- API 层拦截 401 状态码，触发登录态失效处理\n- Socket 层监听 session_expired 等相关事件，调用统一处理函数\n- 登录检查逻辑适配新的登录态失效处理流程"
+  },
   {
     "tag": "Build 928",
     "name": "新增全局公告弹窗与刷怪肉鸽相关功能",

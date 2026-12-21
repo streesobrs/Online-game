@@ -145,5 +145,10 @@ export function close() {
   }
 }
 
+/** 当前是否有模态框打开（供多个全局弹窗排队展示） */
+export function isOpen() {
+  return !!activeOverlay;
+}
+
 /** 全局模态框对象 */
-export const modal = { show, close };
+export const modal = { show, close, isOpen };
