@@ -960,65 +960,435 @@ body[data-theme="cyberpunk"] .ddz-table {
 /* ---------- 移动端 ---------- */
 @media (max-width: 820px) {
   .ddz-view {
-    padding: 10px;
+    padding: 8px;
+    gap: 6px;
   }
 
+  .ddz-topbar {
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .ddz-back {
+    padding: 5px 9px;
+    font-size: 12px;
+    border-radius: 8px;
+    white-space: nowrap;
+  }
+
+  .ddz-title {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+
+  .ddz-tag { display: none; }
+
+  .ddz-wallet {
+    padding: 2px 4px 2px 8px;
+    font-size: 11px;
+  }
+
+  .ddz-wallet-claim {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+
+  .ddz-topbar-tools {
+    gap: 4px;
+    flex-wrap: nowrap;
+    margin-left: auto;
+  }
+
+  .ddz-fs-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+    border-radius: 8px;
+  }
+
+  .ddz-stage { min-height: 0; }
+
   .ddz-table {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "left right"
       "center center"
       "self self";
-    gap: 8px;
-    padding: 10px;
-    min-height: 420px;
+    gap: 4px 8px;
+    padding: 6px 8px;
+    min-height: 0;
+    height: 100%;
   }
 
   .ddz-side {
     justify-self: stretch;
     max-width: none;
     padding-top: 0;
+    gap: 4px;
   }
 
+  /* 座位卡片改成两行紧凑网格：头像 + 名字/张数，避免窄屏挤成多行 */
   .ddz-seat {
     width: 100%;
-    padding: 8px;
-    flex-direction: row;
-    justify-content: center;
-    gap: 8px;
+    max-width: none;
+    padding: 5px 8px;
+    border-radius: 10px;
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    grid-template-areas:
+      "avatar name"
+      "avatar count"
+      "beans beans";
+    align-items: center;
+    column-gap: 6px;
+    row-gap: 1px;
+    text-align: left;
+  }
+
+  .ddz-avatar {
+    grid-area: avatar;
+    width: 26px;
+    height: 26px;
+    font-size: 14px;
+  }
+
+  .ddz-seat-name {
+    grid-area: name;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  .ddz-seat-count {
+    grid-area: count;
+    font-size: 10px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .ddz-seat-stack { display: none; }
 
-  .ddz-center { grid-area: center; }
+  .ddz-seat-beans {
+    grid-area: beans;
+    margin-top: 1px;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+
+  .ddz-center {
+    grid-area: center;
+    gap: 4px;
+    justify-content: space-evenly;
+    padding: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .ddz-self { grid-area: self; }
 
-  .ddz-stage { min-height: 420px; }
-
-  .ddz-card {
-    width: 38px;
-    height: 54px;
+  .ddz-bottom-row {
+    padding: 3px 8px;
+    gap: 4px;
+    border-radius: 10px;
   }
 
-  .ddz-card-rank { font-size: 14px; }
-  .ddz-card-suit { font-size: 12px; }
+  .ddz-bottom-label { font-size: 10px; }
 
-  .ddz-hand .ddz-card {
-    width: 42px;
-    height: 60px;
-    margin-left: -14px;
-  }
-  .ddz-hand .ddz-card:first-child { margin-left: 0; }
-  .ddz-hand .ddz-card-rank { font-size: 15px; }
-  .ddz-hand .ddz-card-suit { font-size: 12px; }
-
-  .ddz-card-row .ddz-card { margin-left: -14px; }
-  .ddz-card-row .ddz-card:first-child { margin-left: 0; }
+  .ddz-status-row { gap: 6px; }
 
   .ddz-hint {
+    font-size: 12px;
+    padding: 4px 12px;
+  }
+
+  .ddz-timer {
+    min-width: 34px;
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+
+  .ddz-multiplier {
+    font-size: 10px;
+    padding: 2px 8px;
+  }
+
+  .ddz-bid-info { font-size: 11px; }
+
+  .ddz-play-zone {
+    min-height: 46px;
+    gap: 2px;
+  }
+
+  /* 没人出牌时不占位，给中央区域腾出空间 */
+  .ddz-play-zone:empty { display: none; }
+
+  .ddz-play-zone-self { min-height: 46px; }
+
+  .ddz-counter {
+    padding: 4px 6px;
+    border-radius: 10px;
+  }
+
+  .ddz-counter-title { display: none; }
+
+  .ddz-counter-item {
+    font-size: 9px;
+    line-height: 1.35;
+    padding: 1px 0;
+  }
+
+  .ddz-play-label { font-size: 11px; }
+
+  .ddz-pass-bubble { padding: 2px 10px; }
+
+  .ddz-card {
+    width: 34px;
+    height: 48px;
+    border-radius: 6px;
+  }
+
+  .ddz-card-rank { font-size: 13px; }
+  .ddz-card-suit { font-size: 11px; }
+
+  .ddz-card-row .ddz-card { margin-left: -16px; }
+  .ddz-card-row .ddz-card:first-child { margin-left: 0; }
+
+  /* 自己区域：手机端把「手牌」提到操作按钮上方，按钮贴底便于拇指操作 */
+  .ddz-self {
+    gap: 3px;
+    padding: 0;
+  }
+
+  .ddz-self-head {
+    order: 1;
+    gap: 6px;
+  }
+
+  .ddz-me {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 2px 8px 2px 4px;
+    gap: 5px;
+  }
+
+  .ddz-me .ddz-seat-name {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .ddz-me .ddz-seat-count,
+  .ddz-me .ddz-badge {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .ddz-avatar.is-me {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
     font-size: 13px;
-    padding: 6px 14px;
+  }
+
+  .ddz-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    white-space: nowrap;
+  }
+
+  .ddz-self-tools {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .ddz-mini {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  .ddz-hand {
+    order: 2;
+    justify-content: flex-start;
+    padding: 14px 0 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ddz-hand::-webkit-scrollbar { display: none; }
+
+  /* 手牌左上角对齐、加大重叠：多张牌叠放时也能看清每张点数 */
+  .ddz-hand .ddz-card {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 58px;
+    padding: 3px 2px;
+    margin-left: -24px;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 0;
+    border-radius: 6px;
+  }
+
+  .ddz-hand .ddz-card:first-child { margin-left: 0; }
+  .ddz-hand .ddz-card-rank { font-size: 14px; line-height: 1.1; }
+  .ddz-hand .ddz-card-suit { font-size: 11px; }
+  .ddz-hand .ddz-card.is-joker .ddz-card-rank { font-size: 11px; }
+  .ddz-hand .ddz-card:hover { transform: none; }
+  .ddz-hand .ddz-card.is-selected { transform: translateY(-10px); }
+
+  .ddz-select-info {
+    order: 3;
+    min-height: 14px;
+    font-size: 11px;
+  }
+
+  .ddz-actions {
+    order: 4;
+    gap: 8px;
+    padding: 0;
+  }
+
+  .ddz-actions .ddz-btn {
+    padding: 8px 16px;
+    font-size: 14px;
+    min-height: 40px;
+    border-radius: 10px;
+  }
+
+  /* 中央提示已显示等待状态，操作行不再重复占位 */
+  .ddz-actions .ddz-wait { display: none; }
+
+  .ddz-idle {
+    min-height: 0;
+    padding: 16px 12px;
+    gap: 8px;
+  }
+
+  .ddz-idle-icon { font-size: 40px; }
+  .ddz-idle h2 { font-size: 18px; }
+  .ddz-idle-desc { font-size: 13px; line-height: 1.6; }
+
+  .ddz-result--inline { padding: 12px; }
+}
+
+/* 手机竖屏：把整个牌桌锁进可视区（扣除 body 上下 padding 与底部固定导航），
+   不再出现页面滚动后手牌被底部导航挡住的情况 */
+@media (max-width: 768px) and (orientation: portrait) {
+  .ddz-view {
+    height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 78px);
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .ddz-view .ddz-stage {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .ddz-view .ddz-table {
+    min-height: 0;
+    height: 100%;
+  }
+}
+
+/* 小屏手机（≤480）：顶部栏再收紧，保证单行放下 */
+@media (max-width: 480px) {
+  .ddz-title,
+  .ddz-tag { display: none; }
+
+  .ddz-back {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .ddz-wallet {
+    padding: 2px 3px 2px 7px;
+    font-size: 10px;
+    gap: 4px;
+  }
+
+  .ddz-wallet-claim {
+    padding: 2px 5px;
+    font-size: 9px;
+  }
+
+  .ddz-fs-btn {
+    padding: 4px 7px;
+    font-size: 10px;
+  }
+
+  .ddz-self-head { gap: 4px; }
+
+  .ddz-mini {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+
+  .ddz-view {
+    padding: 6px;
+  }
+
+  .ddz-view .ddz-stage {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 480px) and (orientation: portrait) {
+  .ddz-view {
+    /* ≤480 时 responsive.css 的 body 上下 padding 为 6 + 62 */
+    height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 68px);
+  }
+}
+
+/* 超窄屏（≤360）：再压一档，避免顶栏与座位文字溢出 */
+@media (max-width: 360px) {
+  .ddz-back {
+    padding: 4px 6px;
+    font-size: 10px;
+  }
+
+  .ddz-wallet {
+    padding: 2px 2px 2px 5px;
+    font-size: 9px;
+  }
+
+  .ddz-fs-btn {
+    padding: 4px 5px;
+    font-size: 9px;
+  }
+
+  .ddz-seat {
+    padding: 4px 6px;
+    grid-template-columns: 22px minmax(0, 1fr);
+    column-gap: 5px;
+  }
+
+  .ddz-avatar {
+    width: 22px;
+    height: 22px;
+    font-size: 12px;
+  }
+
+  .ddz-seat-count { font-size: 9px; }
+
+  .ddz-mini {
+    padding: 2px 5px;
+    font-size: 9px;
+  }
+
+  .ddz-actions .ddz-btn {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+
+  .ddz-hand .ddz-card {
+    width: 40px;
+    height: 54px;
+    margin-left: -22px;
   }
 }
 

@@ -586,26 +586,41 @@
 /* ===== 移动端（≤768px）：单栏堆叠 ===== */
 @media (max-width: 768px) {
   .chat-page {
-    grid-template-columns: 1fr;
-    grid-template-rows: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
     height: auto;
     max-height: none;
     min-height: 0;
     overflow: visible;
   }
 
+  /* 手机端先显示聊天面板，私信/玩家列表放到下面，避免要滑过整列玩家才能聊天 */
+  .chat-main {
+    order: 1;
+    overflow: visible;
+  }
+
   .chat-sidebar {
+    order: 2;
     overflow-y: visible;
     min-height: auto;
   }
 
-  .chat-main {
-    overflow: visible;
+  .chat-main .chat-panel {
+    /* 按可视区高度收缩，输入框不会被底部导航顶出屏幕 */
+    height: calc(100dvh - 110px);
+    min-height: 340px;
+    max-height: 640px;
+    flex: none;
   }
 
-  .chat-main .chat-panel {
-    height: 520px;
-    flex: none;
+  .chat-input {
+    min-width: 0;
+  }
+
+  .chat-input-container > button {
+    flex-shrink: 0;
   }
 }
 /* ---- 撤回 / 快捷短语 ---- */

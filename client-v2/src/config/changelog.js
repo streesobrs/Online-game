@@ -3,10 +3,19 @@
  *
  * 生成命令：npm run changelog
  * 数据源：git 提交记录（遵循 .trae/rules/git-commit-message.md 提交规范）
- * 生成时间：2026-12-22T10:25:08.069+08:00
+ * 生成时间：2026-12-22T14:18:53.149+08:00
  */
 
 export const CHANGELOG = [
+  {
+    "tag": "Build 943",
+    "name": "重构数据存储与日志索引逻辑，优化性能与并发处理",
+    "type": "refactor",
+    "scope": "后端",
+    "hash": "5987cce",
+    "publishedAt": "2026-12-22T10:58:23+08:00",
+    "body": "### 后端改动\n- 重构 GameManager 中用户统计与成就检查逻辑，使用 Promise.all 并行处理\n- 新增 AdminManager 管理后台账号快照缓存，减少重复计算\n- 重写 DataStore 缓存机制，支持单条缓存命中与集合缓存维护，避免整集合失效\n- 重构 OperationLogger 日志索引，改为内存缓存 + 延迟落盘，解决 O(N) 写放大问题\n- 新增密码异步哈希与验证方法，避免登录时阻塞事件循环\n- 新增排行榜短 TTL 缓存，减少重复排序计算\n- 优化登录失败记录表清理逻辑，防止内存溢出\n- 替换 JSON.parse(JSON.stringify) 为 structuredClone，避免原型污染\n- 合并经验值与星钻写入操作，减少文件 IO"
+  },
   {
     "tag": "Build 942",
     "name": "修复登录态失效误判及会话竞态问题",

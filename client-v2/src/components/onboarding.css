@@ -21,7 +21,8 @@
 .onboarding-pop {
   position: fixed;
   z-index: 100001;
-  width: 320px;
+  width: min(320px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   background: #fff;
   border-radius: 14px;
   box-shadow: 0 12px 40px rgba(15, 23, 42, 0.35);

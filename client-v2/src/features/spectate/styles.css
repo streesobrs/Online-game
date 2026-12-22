@@ -11,7 +11,7 @@
 .spectate-list {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
 }
 
 .spectate-card {
@@ -165,4 +165,38 @@
 
 .spectate-chat-send:hover {
   background: #4f46e5;
+}
+
+/* 移动端：单列卡片、按钮点击区域加大 */
+@media (max-width: 768px) {
+  .spectate-container {
+    padding: 12px 8px;
+  }
+
+  .spectate-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .spectate-card {
+    padding: 12px;
+  }
+
+  .spectate-card-head {
+    margin-bottom: 8px;
+  }
+
+  .spectate-card-players {
+    font-size: 13px;
+  }
+
+  .spectate-join-btn {
+    padding: 9px 18px;
+    min-height: 40px;
+  }
+
+  .spectate-chat-send {
+    min-height: 40px;
+    padding: 8px 14px;
+  }
 }
