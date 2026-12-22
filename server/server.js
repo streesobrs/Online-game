@@ -182,6 +182,15 @@ function recordLoginFailure(key) {
     entry.count = 0;
   }
   loginFailureMap.set(key, entry);
+
+  // 防止大量随机用户名把失败记录表撑大：超过阈值时清理已过期条目
+  if (loginFailureMap.size > 5000) {
+    for (const [k, v] of loginFailureMap) {
+      if ((!v.lockedUntil || v.lockedUntil <= now) && now - v.firstAt > LOGIN_FAILURE_WINDOW) {
+        loginFailureMap.delete(k);
+      }
+    }
+  }
 }
 
 function clearLoginFailures(key) {
@@ -1235,7 +1244,7 @@ app.put('/api/survivors/save', authenticateUser, async (req, res) => {
       return res.status(400).json({ success: false, message: '存档数据不合法' });
     }
     // 校验通过后再深拷贝，避免原型污染对象被写入磁盘
-    const payload = JSON.parse(JSON.stringify(body));
+    const payload = structuredClone(body);
     if (Buffer.byteLength(JSON.stringify(payload)) > SURVIVOR_SAVE_MAX_BYTES) {
       return res.status(413).json({ success: false, message: '存档体积超出限制' });
     }
@@ -6318,6 +6327,9 @@ process.on('SIGTERM', async () => {
 
   // 保存数据
   await userManager.saveStats();
+  try {
+    await operationLogger.flushIndexes();
+  } catch (e) { /* 忽略索引刷盘失败 */ }
 
   // 关闭服务器
   server.close(() => {
@@ -6331,6 +6343,9 @@ process.on('SIGINT', async () => {
 
   io.emit('server_shutdown', { message: '服务器即将维护，请保存游戏进度' });
   await userManager.saveStats();
+  try {
+    await operationLogger.flushIndexes();
+  } catch (e) { /* 忽略索引刷盘失败 */ }
 
   server.close(() => {
     logger.info('服务器已关闭');

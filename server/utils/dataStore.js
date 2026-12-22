@@ -56,6 +56,40 @@ class DataStore {
     return this.splitByIdCollections[collection] || this.collectionDirs[collection] || '';
   }
 
+  // 获取记录在按ID拆分集合中的键（与落盘文件名一致）
+  getItemId(collection, item) {
+    if (!item) return null;
+    if (collection === 'games') return item.gameId || item.id || null;
+    return item.id || item.userId || item.account?.id || null;
+  }
+
+  // 单条记录缓存键
+  getItemCacheKey(collection, id) {
+    return `${collection}:${id}`;
+  }
+
+  // 单条写入后同步更新集合缓存（若集合已整体缓存），避免整集合缓存失效后全量读盘
+  updateCollectionCache(collection, id, item) {
+    const list = this.cache.get(collection);
+    if (!Array.isArray(list)) return;
+    const index = list.findIndex(entry => this.getItemId(collection, entry) === id);
+    if (index >= 0) {
+      list[index] = item;
+    } else {
+      list.push(item);
+    }
+  }
+
+  // 单条删除后从集合缓存中移除对应记录
+  removeFromCollectionCache(collection, id) {
+    const list = this.cache.get(collection);
+    if (!Array.isArray(list)) return;
+    const index = list.findIndex(entry => this.getItemId(collection, entry) === id);
+    if (index >= 0) {
+      list.splice(index, 1);
+    }
+  }
+
   // 读取数据
   async read(collection) {
     try {
@@ -114,6 +148,13 @@ class DataStore {
           }
 
           this.cache.set(collection, items);
+          // 同步单条缓存，后续 readOne 可直接命中内存
+          for (const item of items) {
+            const itemId = this.getItemId(collection, item);
+            if (itemId) {
+              this.cache.set(this.getItemCacheKey(collection, itemId), item);
+            }
+          }
           return items;
         } catch (err) {
           if (err.code === 'ENOENT') {
@@ -160,13 +201,26 @@ class DataStore {
         await fs.mkdir(dirPath, { recursive: true });
 
         for (const item of data) {
-          const id = item.id || item.userId;
+          const id = this.getItemId(collection, item);
           if (id) {
             const filePath = path.join(dirPath, `${id}.json`);
             await fs.writeFile(filePath, JSON.stringify(item, null, 2), 'utf8');
           }
         }
 
+        // 重建单条缓存：先清掉该集合旧的单条缓存，再按最新数据写入
+        const prefix = `${collection}:`;
+        for (const key of Array.from(this.cache.keys())) {
+          if (key.startsWith(prefix)) {
+            this.cache.delete(key);
+          }
+        }
+        for (const item of data) {
+          const itemId = this.getItemId(collection, item);
+          if (itemId) {
+            this.cache.set(this.getItemCacheKey(collection, itemId), item);
+          }
+        }
         this.cache.set(collection, data);
         return true;
       }
@@ -200,6 +254,22 @@ class DataStore {
         return data.find(item => item.id === id || item.userId === id) || null;
       }
 
+      // 优先命中单条缓存
+      const itemCacheKey = this.getItemCacheKey(collection, id);
+      if (this.cache.has(itemCacheKey)) {
+        return this.cache.get(itemCacheKey);
+      }
+
+      // 集合已整体缓存时直接从内存查找，不再读盘
+      const cachedItems = this.cache.get(collection);
+      if (Array.isArray(cachedItems)) {
+        const found = cachedItems.find(item => this.getItemId(collection, item) === id);
+        if (found) {
+          this.cache.set(itemCacheKey, found);
+        }
+        return found || null;
+      }
+
       const subDir = this.splitByIdCollections[collection];
 
       // 游戏记录需要遍历所有游戏类型文件夹查找
@@ -216,7 +286,9 @@ class DataStore {
             const filePath = path.join(gamesDir, gameType, `${id}.json`);
             try {
               const data = await fs.readFile(filePath, 'utf8');
-              return JSON.parse(data);
+              const parsed = JSON.parse(data);
+              this.cache.set(itemCacheKey, parsed);
+              return parsed;
             } catch (err) {
               // 文件不存在，继续查找
               if (err.code !== 'ENOENT') {
@@ -238,7 +310,9 @@ class DataStore {
 
         try {
           const data = await fs.readFile(filePath, 'utf8');
-          return JSON.parse(data);
+          const parsed = JSON.parse(data);
+          this.cache.set(itemCacheKey, parsed);
+          return parsed;
         } catch (err) {
           if (err.code === 'ENOENT') {
             return null;
@@ -341,11 +415,10 @@ class DataStore {
 
       logger.debug('数据已保存到文件', { collection, id, path: filePath });
 
-      // 更新缓存
-      const cacheKey = `${collection}:${id}`;
+      // 更新缓存：同步单条缓存并维护集合缓存，避免整集合失效导致下次读取全量读盘
+      const cacheKey = this.getItemCacheKey(collection, id);
       this.cache.set(cacheKey, writeItem);
-      // 清除集合缓存，确保下次读取时重新加载所有数据
-      this.cache.delete(collection);
+      this.updateCollectionCache(collection, id, writeItem);
 
       return true;
     } catch (err) {
@@ -370,7 +443,7 @@ class DataStore {
       id = item.account.id;
     }
 
-    logger.info('准备添加数据', {
+    logger.debug('准备添加数据', {
       collection,
       itemId: item.id,
       itemUserId: item.userId,
@@ -380,11 +453,9 @@ class DataStore {
 
     // 如果是按ID拆分的集合，直接写入单个文件
     if (this.isSplitById(collection) && id) {
-      logger.info('使用 writeOne 保存数据', { collection, id });
       return await this.writeOne(collection, id, item);
     }
 
-    logger.info('使用普通 write 保存数据', { collection });
     // 普通集合，添加到数组
     const data = await this.read(collection);
     data.push(item);
@@ -393,7 +464,8 @@ class DataStore {
 
   // 处理嵌套字段更新
   processNestedUpdates(item, updates) {
-    const updatedItem = { ...item };
+    // 深拷贝，避免直接改动缓存中共享的嵌套对象（写入失败时也不会污染缓存）
+    const updatedItem = structuredClone(item);
 
     for (const [key, value] of Object.entries(updates)) {
       if (key.includes('.')) {
@@ -499,11 +571,9 @@ class DataStore {
               try {
                 await fs.unlink(filePath);
 
-                // 清除缓存
-                const cacheKey = `${collection}:${id}`;
-                this.cache.delete(cacheKey);
-                // 清除整个集合的缓存，确保下次读取时重新加载
-                this.cache.delete(collection);
+                // 清除对应缓存（单条 + 集合中的该条）
+                this.cache.delete(this.getItemCacheKey(collection, id));
+                this.removeFromCollectionCache(collection, id);
 
                 return true;
               } catch (err) {
@@ -526,11 +596,9 @@ class DataStore {
           const filePath = path.join(this.dataDir, subDir, `${id}.json`);
           await fs.unlink(filePath);
 
-          // 清除缓存
-          const cacheKey = `${collection}:${id}`;
-          this.cache.delete(cacheKey);
-          // 清除整个集合的缓存，确保下次读取时重新加载
-          this.cache.delete(collection);
+          // 清除对应缓存（单条 + 集合中的该条）
+          this.cache.delete(this.getItemCacheKey(collection, id));
+          this.removeFromCollectionCache(collection, id);
 
           return true;
         }

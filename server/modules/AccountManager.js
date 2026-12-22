@@ -58,6 +58,9 @@ class AccountManager {
     // 结构: { [fileName]: { data, ts } }
     this._shopConfigCache = {};
     this._shopConfigTTL = 30000; // 30秒缓存，平衡新鲜度与性能
+    // 排行榜缓存（读多写少）：结构 { [gameType]: { ts, list } }
+    this._leaderboardCache = {};
+    this._leaderboardTTL = 10000; // 10秒缓存，避免重复请求全量排序
   }
 
   // 读取商店配置（带 TTL 缓存，避免高并发下阻塞事件循环）
@@ -262,6 +265,36 @@ class AccountManager {
   // 哈希密码
   hashPassword(password, salt, iterations = this.iterations) {
     return crypto.pbkdf2Sync(password, salt, iterations, this.keyLength, this.digest).toString('hex');
+  }
+
+  // 异步哈希密码：PBKDF2 在线程池执行，避免登录/注册时同步阻塞事件循环
+  hashPasswordAsync(password, salt, iterations = this.iterations) {
+    return new Promise((resolve, reject) => {
+      crypto.pbkdf2(password, salt, iterations, this.keyLength, this.digest, (err, derivedKey) => {
+        if (err) reject(err);
+        else resolve(derivedKey.toString('hex'));
+      });
+    });
+  }
+
+  // 异步验证密码（常量时间比较，防止时序攻击）
+  async verifyPasswordAsync(password, salt, hash, iterations = this.iterations) {
+    if (!salt || !hash) {
+      return false;
+    }
+    const hashToVerify = await this.hashPasswordAsync(password, salt, iterations);
+    try {
+      const a = Buffer.from(hashToVerify, 'hex');
+      const b = Buffer.from(hash, 'hex');
+      if (a.length !== b.length) {
+        crypto.timingSafeEqual(a, a);
+        return false;
+      }
+      return crypto.timingSafeEqual(a, b);
+    } catch (err) {
+      logger.error('密码验证失败', { error: err.message });
+      return false;
+    }
   }
 
   // 读取账号密码哈希使用的迭代次数（历史账号没有该字段时按旧默认值处理）
@@ -1123,8 +1156,8 @@ class AccountManager {
       const hasHash = !!account.account?.security?.passwordHash;
       logger.info('密码验证信息', { hasSalt, hasHash });
 
-      if (!this.verifyPassword(password, account.account?.security?.passwordSalt,
-        account.account?.security?.passwordHash, this.getPasswordIterations(account.account?.security))) {
+      if (!(await this.verifyPasswordAsync(password, account.account?.security?.passwordSalt,
+        account.account?.security?.passwordHash, this.getPasswordIterations(account.account?.security)))) {
         logger.warn('账号登录失败 - 密码验证失败', { username, id: account.account?.id });
         return {
           success: false,
@@ -1137,7 +1170,7 @@ class AccountManager {
       if (storedIterations < this.iterations) {
         try {
           const upgradedSalt = this.generateSalt();
-          const upgradedHash = this.hashPassword(password, upgradedSalt);
+          const upgradedHash = await this.hashPasswordAsync(password, upgradedSalt);
           await dataStore.update('accounts', { 'account.id': account.account.id }, {
             'account.security': {
               passwordSalt: upgradedSalt,
@@ -1316,8 +1349,28 @@ class AccountManager {
     }
   }
 
-  // 获取排行榜
+  // 获取排行榜（带短 TTL 缓存，避免每次请求都全量重排）
   async getLeaderboard(limit = 20, gameType = 'all') {
+    try {
+      const typeKey = gameType || 'all';
+      const now = Date.now();
+      const cached = this._leaderboardCache[typeKey];
+      let rankedList;
+      if (cached && (now - cached.ts) < this._leaderboardTTL) {
+        rankedList = cached.list;
+      } else {
+        rankedList = await this._buildLeaderboard(typeKey);
+        this._leaderboardCache[typeKey] = { ts: now, list: rankedList };
+      }
+      return rankedList.slice(0, limit);
+    } catch (err) {
+      logger.error('获取排行榜失败', { error: err.message });
+      return [];
+    }
+  }
+
+  // 构建完整排行榜（按名次排好序，供 getLeaderboard 缓存复用）
+  async _buildLeaderboard(gameType) {
     try {
       const accounts = await this.getAllAccounts();
 
@@ -1419,7 +1472,6 @@ class AccountManager {
           const lvB = b.account?.profile?.level || 1;
           return lvB - lvA;
         })
-        .slice(0, limit)
         .map((account, index) => {
           const stats = getGameStats(account, gameType);
           const name = account.account?.nickname || account.account?.username || `玩家${account.account?.id?.substr(0, 4) || '0000'}`;
@@ -1451,7 +1503,7 @@ class AccountManager {
           };
         });
     } catch (err) {
-      logger.error('获取排行榜失败', { error: err.message });
+      logger.error('构建排行榜失败', { error: err.message });
       return [];
     }
   }
@@ -1474,7 +1526,7 @@ class AccountManager {
 
       // 生成新的盐和哈希
       const salt = crypto.randomBytes(config.security.passwordSaltBytes).toString('hex');
-      const hash = this.hashPassword(newPassword, salt);
+      const hash = await this.hashPasswordAsync(newPassword, salt);
 
       // 更新账号信息
       account.account.security = {
@@ -1782,7 +1834,7 @@ class AccountManager {
 
     // 创建密码哈希
     const salt = this.generateSalt();
-    const passwordHash = this.hashPassword(password, salt);
+    const passwordHash = await this.hashPasswordAsync(password, salt);
     const now = Date.now();
 
     if (guestAccount) {
@@ -1993,7 +2045,7 @@ class AccountManager {
       }
 
       // 验证密码
-      const isValid = this.verifyPassword(password, account.account?.security?.passwordSalt, account.account?.security?.passwordHash, this.getPasswordIterations(account.account?.security));
+      const isValid = await this.verifyPasswordAsync(password, account.account?.security?.passwordSalt, account.account?.security?.passwordHash, this.getPasswordIterations(account.account?.security));
 
       if (!isValid) {
         return {
@@ -2796,30 +2848,83 @@ class AccountManager {
         level: level
       };
 
-      await dataStore.update('accounts', { 'account.id': id }, { 'account.profile': updatedProfile, 'account.updatedAt': Date.now() });
-      logger.info('添加经验值', { id, addedExp: finalExp, levelMult, eventLabel, totalMult, baseExp: exp, currentExp, newTotalExp, newLevel: level });
-
       // 每获得N点经验，奖励1星钻
       let currencyReward = Math.max(1, Math.floor(finalExp / config.exp.expToCoinRatio));
       // 幸运符提升星钻奖励
-      if (account.activeBuffs?.luckBoost && account.activeBuffs.luckBoost > Date.now()) {
+      if (account.activeBuffs?.luckBoost && account.activeBuffs.luckBoost > now) {
         currencyReward = Math.floor(currencyReward * 2); // 双倍星钻奖励
       }
-      if (currencyReward > 0) {
-        await this.addCurrency(id, currencyReward, `获得${finalExp}经验值奖励`, 'exp_reward', gameType);
-      }
 
-      // 升级时额外奖励星钻并检查等级奖励
+      // 升级时额外奖励星钻
       let levelUpCurrency = 0;
       if (level > oldLevel) {
         levelUpCurrency = (level - oldLevel) * config.exp.levelUpCoinReward; // 每升1级奖励星钻
-        await this.addCurrency(id, levelUpCurrency, `从${oldLevel}级升到${level}级奖励`, 'level_up');
+      }
 
-        // 记录升级操作日志
-        if (this.operationLogger) {
+      // 经验与星钻合并为一次写入，避免对同一账号文件反复读改写
+      const coinDelta = (currencyReward > 0 ? currencyReward : 0) + levelUpCurrency;
+      const updatePayload = {
+        'account.profile': updatedProfile,
+        'account.updatedAt': now
+      };
+      let newBalance = account.currency?.starCoins || 0;
+      if (coinDelta > 0) {
+        newBalance += coinDelta;
+        updatePayload.currency = { ...(account.currency || {}), starCoins: newBalance };
+      }
+      await dataStore.update('accounts', { 'account.id': id }, updatePayload);
+      logger.info('添加经验值', { id, addedExp: finalExp, levelMult, eventLabel, totalMult, baseExp: exp, currentExp, newTotalExp, newLevel: level });
+
+      // 记录星钻流水（与余额变动一一对应，合并为一次写入）
+      if (coinDelta > 0) {
+        try {
+          const transactionRecords = await this.getTransactionRecords(id);
           const username = account?.account?.nickname || account?.account?.username || '';
-          this.operationLogger.getLevelUp(id, username, oldLevel, level, { source });
+          let runningBalance = newBalance - coinDelta;
+          if (currencyReward > 0) {
+            runningBalance += currencyReward;
+            transactionRecords.transactions.push({
+              id: Date.now().toString(36) + Math.random().toString(36).substr(2, config.security.randomIdSuffixLength),
+              type: 'earn',
+              amount: currencyReward,
+              balance: runningBalance,
+              source: 'exp_reward',
+              gameType,
+              reason: `获得${finalExp}经验值奖励`,
+              timestamp: Date.now()
+            });
+            logger.info('添加星钻', { accountId: id, amount: currencyReward, reason: `获得${finalExp}经验值奖励`, balance: runningBalance });
+            if (this.operationLogger) {
+              this.operationLogger.getCurrencyAdd(id, username, currencyReward, `获得${finalExp}经验值奖励`, { source: 'exp_reward' });
+            }
+          }
+          if (levelUpCurrency > 0) {
+            runningBalance += levelUpCurrency;
+            transactionRecords.transactions.push({
+              id: Date.now().toString(36) + Math.random().toString(36).substr(2, config.security.randomIdSuffixLength),
+              type: 'earn',
+              amount: levelUpCurrency,
+              balance: runningBalance,
+              source: 'level_up',
+              gameType: null,
+              reason: `从${oldLevel}级升到${level}级奖励`,
+              timestamp: Date.now()
+            });
+            logger.info('添加星钻', { accountId: id, amount: levelUpCurrency, reason: `从${oldLevel}级升到${level}级奖励`, balance: runningBalance });
+            if (this.operationLogger) {
+              this.operationLogger.getCurrencyAdd(id, username, levelUpCurrency, `从${oldLevel}级升到${level}级奖励`, { source: 'level_up' });
+            }
+          }
+          await dataStore.writeOne('currencyTransactions', id, transactionRecords);
+        } catch (recErr) {
+          logger.warn('记录星钻流水失败', { id, error: recErr.message });
         }
+      }
+
+      // 记录升级操作日志
+      if (level > oldLevel && this.operationLogger) {
+        const username = account?.account?.nickname || account?.account?.username || '';
+        this.operationLogger.getLevelUp(id, username, oldLevel, level, { source });
       }
       // 等级奖励不自动发放：升级只解锁，玩家自己到资料页「等级奖励」里领（见 checkLevelRewards）
 
@@ -2936,7 +3041,7 @@ class AccountManager {
       }
 
       // 验证旧密码
-      const isValid = this.verifyPassword(oldPassword, account.account?.security?.passwordSalt, account.account?.security?.passwordHash, this.getPasswordIterations(account.account?.security));
+      const isValid = await this.verifyPasswordAsync(oldPassword, account.account?.security?.passwordSalt, account.account?.security?.passwordHash, this.getPasswordIterations(account.account?.security));
       if (!isValid) {
         return {
           success: false,
@@ -2954,7 +3059,7 @@ class AccountManager {
 
       // 生成新的密码哈希
       const newSalt = this.generateSalt();
-      const newHash = this.hashPassword(newPassword, newSalt);
+      const newHash = await this.hashPasswordAsync(newPassword, newSalt);
 
       await dataStore.update('accounts', { 'account.id': id }, {
         'account.security': {
@@ -3000,7 +3105,7 @@ class AccountManager {
 
       // 生成密码哈希
       const salt = this.generateSalt();
-      const hash = this.hashPassword(newPassword, salt);
+      const hash = await this.hashPasswordAsync(newPassword, salt);
 
       await dataStore.update('accounts', { 'account.id': id }, {
         'account.security': {
@@ -3156,7 +3261,7 @@ class AccountManager {
       }
 
       const newSalt = this.generateSalt();
-      const newHash = this.hashPassword(newPassword, newSalt);
+      const newHash = await this.hashPasswordAsync(newPassword, newSalt);
 
       await dataStore.update('accounts', { 'account.id': accountId }, {
         'account.security': {
@@ -3208,7 +3313,7 @@ class AccountManager {
       }
 
       const salt = this.generateSalt();
-      const hash = this.hashPassword(password, salt);
+      const hash = await this.hashPasswordAsync(password, salt);
 
       const accountData = {
         account: {

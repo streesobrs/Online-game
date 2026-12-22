@@ -32,6 +32,8 @@ class AdminManager {
       totalRequests: 0,
       totalErrors: 0
     };
+    // 管理后台账号快照缓存：避免每个管理员连接每 2 秒重复全量映射账号
+    this._accountsSnapshotCache = { ts: 0, data: null, promise: null };
 
     // 订阅logger，收集日志
     this._unsubLogger = logger.onLog((entry) => {
@@ -391,6 +393,60 @@ class AdminManager {
     }
   }
 
+  // 获取管理后台账号快照（短 TTL 缓存 + 并发去重）
+  async _getAccountsSnapshot() {
+    const ttl = config.admin.updateInterval || 2000;
+    const now = Date.now();
+    if (this._accountsSnapshotCache.data && (now - this._accountsSnapshotCache.ts) < ttl) {
+      return this._accountsSnapshotCache.data;
+    }
+    if (this._accountsSnapshotCache.promise) {
+      return this._accountsSnapshotCache.promise;
+    }
+    this._accountsSnapshotCache.promise = (async () => {
+      try {
+        const onlineUserIds = new Set();
+        if (this.userManager) {
+          for (const user of this.userManager.getAllUsers()) {
+            if (user.socket && !user.disconnectedAt) {
+              onlineUserIds.add(user.accountId);
+            }
+          }
+        }
+        const accounts = (await this.accountManager.getAllAccounts()).map(acc => ({
+          ...acc,
+          account: {
+            ...acc.account,
+            online: onlineUserIds.has(acc.account?.id)
+          }
+        }));
+        const accountMap = new Map();
+        accounts.forEach(account => {
+          accountMap.set(account.account?.id, account);
+        });
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayUsers = accounts.filter(a => {
+          const acc = a.account || a;
+          const lastLogin = acc.lastLogin || acc.lastSeen;
+          return lastLogin && new Date(lastLogin) >= today;
+        }).length;
+        const data = {
+          accounts,
+          accountMap,
+          registeredTotal: accounts.length,
+          todayUsers
+        };
+        this._accountsSnapshotCache = { ts: Date.now(), data, promise: null };
+        return data;
+      } catch (err) {
+        this._accountsSnapshotCache.promise = null;
+        throw err;
+      }
+    })();
+    return this._accountsSnapshotCache.promise;
+  }
+
   // 发送管理数据
   async sendAdminData(socket) {
     const users = this.userManager.getAllUsers();
@@ -435,7 +491,7 @@ class AdminManager {
       platform: process.platform
     };
 
-    // 获取账号数据（如果账号管理器可用）
+    // 获取账号数据（如果账号管理器可用）；快照短缓存，多个管理员共享一次构建结果
     let accounts = [];
     let accountMap = new Map();
     let registeredTotal = 0;
@@ -443,38 +499,11 @@ class AdminManager {
     let totalGamesPlayed = 0;
     if (this.accountManager) {
       try {
-        accounts = await this.accountManager.getAllAccounts();
-
-        const onlineUserIds = new Set();
-        if (this.userManager) {
-          for (const user of this.userManager.getAllUsers()) {
-            if (user.socket && !user.disconnectedAt) {
-              onlineUserIds.add(user.accountId);
-            }
-          }
-        }
-
-        accounts = accounts.map(acc => ({
-          ...acc,
-          account: {
-            ...acc.account,
-            online: onlineUserIds.has(acc.account?.id)
-          }
-        }));
-
-        registeredTotal = accounts.length;
-        // 创建账号ID到账号对象的映射
-        accounts.forEach(account => {
-          accountMap.set(account.account?.id, account);
-        });
-        // 今日活跃用户
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        todayUsers = accounts.filter(a => {
-          const acc = a.account || a;
-          const lastLogin = acc.lastLogin || acc.lastSeen;
-          return lastLogin && new Date(lastLogin) >= today;
-        }).length;
+        const snapshot = await this._getAccountsSnapshot();
+        accounts = snapshot.accounts;
+        accountMap = snapshot.accountMap;
+        registeredTotal = snapshot.registeredTotal;
+        todayUsers = snapshot.todayUsers;
       } catch (err) {
         console.error('获取账号数据失败:', err);
       }

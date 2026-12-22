@@ -18,8 +18,12 @@ class OperationLogger {
   constructor() {
     this.logDir = path.join(config.paths.data, 'operation_logs');
     this._clientResolver = null;
-    // 每个账号一条索引更新队列（值为该账号「队列尾巴」的 Promise），见 _updateUserIndex
-    this._indexQueues = new Map();
+    // 已确认存在的目录缓存，避免每条日志都同步 existsSync + mkdirSync
+    this._ensuredDirs = new Set();
+    // 用户日志索引内存缓存：userId -> { positions, loaded, loading, timer, writing, dirty }
+    // 每条日志都整文件重写索引是 O(N) 写放大，改为内存追加 + 延迟落盘
+    this._userIndexState = new Map();
+    this._indexFlushDelayMs = 200;
     this._initDir();
   }
 
@@ -51,19 +55,23 @@ class OperationLogger {
     return `${year}-${month}-${day}`;
   }
 
-  _dateFile(dateStr, category = 'default') {
-    const dir = path.join(this.logDir, category);
+  _ensureDir(dir) {
+    if (this._ensuredDirs.has(dir)) return;
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+    this._ensuredDirs.add(dir);
+  }
+
+  _dateFile(dateStr, category = 'default') {
+    const dir = path.join(this.logDir, category);
+    this._ensureDir(dir);
     return path.join(dir, `${dateStr}.jsonl`);
   }
 
   _userIndexFile(userId) {
     const dir = path.join(this.logDir, 'index');
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    this._ensureDir(dir);
     return path.join(dir, `${userId}.json`);
   }
 
@@ -92,37 +100,46 @@ class OperationLogger {
   /**
    * 更新用户日志索引（把这次记录的位置追加进去）
    *
-   * 索引是「读 → push → 覆盖写」的读改写，必须按账号串行，并发会出两个问题：
-   * 1. 读改写交错时，后写的那份会把前一份刚 push 的条目吃掉，条目从索引里永久消失；
-   * 2. 旧实现直接 writeFile 覆盖，它会先把文件截断成 0 字节，并发的读若落在
-   *    「截断之后、写回之前」就会 JSON.parse('') 抛 "Unexpected end of JSON input"，
-   *    解析失败会退化成空索引 —— 而 queryLogs 查 userId 完全依赖这份索引，等于查不到日志。
-   * 所以这里既按账号串行，也改成 tmp + rename 原子替换（读者只会看到旧全文或新全文）。
+   * 索引原先每条日志都要「读整份 JSON → push → 整份重写」，日志越多越慢（O(N) 写放大）。
+   * 现在改为首次从磁盘加载到内存，之后只在内存数组追加，并延迟合并落盘；
+   * 落盘仍用 tmp + rename 原子替换，查询时优先读内存里的最新索引。
    */
-  async _updateUserIndex(userId, entry, filePath) {
-    // _writeUserIndex 内部已消化所有异常（索引只是查询用的加速表，
-    // 日志正文此时已追加进 jsonl，不该因为索引写失败把 log() 调用方带崩）
-    const prev = this._indexQueues.get(userId) || Promise.resolve();
-    const task = prev.then(() => this._writeUserIndex(userId, entry, filePath));
-    this._indexQueues.set(userId, task);
-    return task;
+  async _loadUserIndex(userId) {
+    let state = this._userIndexState.get(userId);
+    if (!state) {
+      state = { positions: [], loaded: false, loading: null, timer: null, writing: null, dirty: false };
+      this._userIndexState.set(userId, state);
+    }
+    if (state.loaded) return state;
+    if (!state.loading) {
+      state.loading = (async () => {
+        try {
+          const data = await fs.promises.readFile(this._userIndexFile(userId), 'utf8');
+          // 空文件（旧版非原子写截断留下的）当「还没有索引」重建，而不是 parse 报错
+          if (data.trim()) {
+            const parsed = JSON.parse(data);
+            if (Array.isArray(parsed.positions)) {
+              state.positions = parsed.positions;
+            }
+          }
+        } catch (e) {
+          if (e.code !== 'ENOENT') {
+            logger.warn('读取用户日志索引失败', { userId, error: e.message });
+          }
+        } finally {
+          state.loaded = true;
+          state.loading = null;
+        }
+      })();
+    }
+    await state.loading;
+    return state;
   }
 
-  async _writeUserIndex(userId, entry, filePath) {
-    const indexFile = this._userIndexFile(userId);
+  async _updateUserIndex(userId, entry, filePath) {
     try {
-      let index = { userId, positions: [] };
-      try {
-        const data = await fs.promises.readFile(indexFile, 'utf8');
-        // 空文件（旧版非原子写截断留下的）当「还没有索引」重建，而不是 parse 报错
-        if (data.trim()) index = JSON.parse(data);
-      } catch (e) {
-        if (e.code !== 'ENOENT') {
-          logger.warn('读取用户日志索引失败', { userId, error: e.message });
-        }
-      }
-
-      index.positions.push({
+      const state = await this._loadUserIndex(userId);
+      state.positions.push({
         date: this._dateStr(entry.timestamp),
         category: entry.category === 'trace' ? 'trace' : 'default',
         file: path.basename(filePath),
@@ -131,16 +148,63 @@ class OperationLogger {
       });
 
       // 限制索引长度
-      if (index.positions.length > MAX_RECORDS_PER_USER) {
-        index.positions = index.positions.slice(index.positions.length - MAX_RECORDS_PER_USER);
+      if (state.positions.length > MAX_RECORDS_PER_USER) {
+        state.positions.splice(0, state.positions.length - MAX_RECORDS_PER_USER);
       }
 
-      const tmpPath = indexFile + '.tmp';
-      await fs.promises.writeFile(tmpPath, JSON.stringify(index), 'utf8');
-      await dataStore.atomicRename(tmpPath, indexFile);
+      this._scheduleIndexFlush(userId, state);
     } catch (e) {
-      logger.error('写入用户日志索引失败', { userId, error: e.message });
+      // 索引只是查询用的加速表，写失败不影响日志正文已落盘
+      logger.error('更新用户日志索引失败', { userId, error: e.message });
     }
+  }
+
+  _scheduleIndexFlush(userId, state) {
+    if (state.timer) return;
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      this._flushUserIndex(userId, state);
+    }, this._indexFlushDelayMs);
+    if (state.timer.unref) state.timer.unref();
+  }
+
+  async _flushUserIndex(userId, state) {
+    if (state.writing) {
+      state.dirty = true;
+      return state.writing;
+    }
+    const indexFile = this._userIndexFile(userId);
+    state.writing = (async () => {
+      try {
+        const index = { userId, positions: state.positions };
+        const tmpPath = indexFile + '.tmp';
+        await fs.promises.writeFile(tmpPath, JSON.stringify(index), 'utf8');
+        await dataStore.atomicRename(tmpPath, indexFile);
+      } catch (e) {
+        logger.error('写入用户日志索引失败', { userId, error: e.message });
+      }
+    })();
+    await state.writing;
+    state.writing = null;
+    if (state.dirty) {
+      state.dirty = false;
+      return this._flushUserIndex(userId, state);
+    }
+  }
+
+  // 进程退出前把所有待落盘的用户索引刷盘
+  async flushIndexes() {
+    const tasks = [];
+    for (const [userId, state] of this._userIndexState) {
+      if (state.timer) {
+        clearTimeout(state.timer);
+        state.timer = null;
+      }
+      if (state.loaded) {
+        tasks.push(this._flushUserIndex(userId, state));
+      }
+    }
+    await Promise.all(tasks);
   }
 
   _sanitizeValue(value, maxDepth = 3, currentDepth = 0) {
@@ -259,20 +323,25 @@ class OperationLogger {
     let allLogs = [];
 
     if (userId) {
-      // 使用用户索引快速定位
-      const indexFile = this._userIndexFile(userId);
+      // 使用用户索引快速定位：内存里已有最新索引时直接用，避免读到尚未落盘的旧文件
       let index = { userId, positions: [] };
-      try {
-        const data = await fs.promises.readFile(indexFile, 'utf8');
-        if (data.trim()) {
-          index = JSON.parse(data);
-        } else {
-          // 空索引文件：旧版非原子写被截断留下的，这个账号的日志按 userId 就查不出来了
-          logger.warn('用户日志索引为空，该账号将查不到历史日志', { userId });
-        }
-      } catch (e) {
-        if (e.code !== 'ENOENT') {
-          logger.warn('读取用户日志索引失败', { userId, error: e.message });
+      const memState = this._userIndexState.get(userId);
+      if (memState && memState.loaded) {
+        index = { userId, positions: memState.positions };
+      } else {
+        const indexFile = this._userIndexFile(userId);
+        try {
+          const data = await fs.promises.readFile(indexFile, 'utf8');
+          if (data.trim()) {
+            index = JSON.parse(data);
+          } else {
+            // 空索引文件：旧版非原子写被截断留下的，这个账号的日志按 userId 就查不出来了
+            logger.warn('用户日志索引为空，该账号将查不到历史日志', { userId });
+          }
+        } catch (e) {
+          if (e.code !== 'ENOENT') {
+            logger.warn('读取用户日志索引失败', { userId, error: e.message });
+          }
         }
       }
 

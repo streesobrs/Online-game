@@ -1060,23 +1060,29 @@ class GameManager {
       });
     }
 
-    // 更新用户统计
+    // 更新用户统计（双方账号独立，可并行写入）
     try {
       if (result === 'win' || result === 'resign') {
         const duration = game.endTime - game.startTime;
-
-        await this.userManager.updateUserStats(winner, 'win', game.gameType, false, null, duration);
         const loser = winner === game.player1 ? game.player2 : game.player1;
-        await this.userManager.updateUserStats(loser, 'loss', game.gameType, false, null, duration);
+
+        await Promise.all([
+          this.userManager.updateUserStats(winner, 'win', game.gameType, false, null, duration),
+          this.userManager.updateUserStats(loser, 'loss', game.gameType, false, null, duration)
+        ]);
       } else if (result === 'draw') {
         const duration = game.endTime - game.startTime;
 
-        await this.userManager.updateUserStats(game.player1, 'draw', game.gameType, false, null, duration);
-        await this.userManager.updateUserStats(game.player2, 'draw', game.gameType, false, null, duration);
+        await Promise.all([
+          this.userManager.updateUserStats(game.player1, 'draw', game.gameType, false, null, duration),
+          this.userManager.updateUserStats(game.player2, 'draw', game.gameType, false, null, duration)
+        ]);
       } else if (result === 'timeout') {
         // 超时判负
-        await this.userManager.updateUserStats(game.player1, 'loss', game.gameType);
-        await this.userManager.updateUserStats(game.player2, 'loss', game.gameType);
+        await Promise.all([
+          this.userManager.updateUserStats(game.player1, 'loss', game.gameType),
+          this.userManager.updateUserStats(game.player2, 'loss', game.gameType)
+        ]);
       } else if (result === 'invalid') {
         // 无效游戏，不更新统计
         logger.gameEvent(gameId, '无效游戏，不更新统计', {
@@ -1089,13 +1095,13 @@ class GameManager {
       logger.error('更新用户统计失败', { gameId, error: err.message });
     }
 
-    // 为所有玩家检查成就
+    // 为所有玩家检查成就（双方账号独立，可并行处理）
     try {
       const players = [game.player1, game.player2];
-      for (const accountId of players) {
+      await Promise.all(players.map(async (accountId) => {
         if (accountId && this.accountManager) {
           const account = await this.accountManager.getAccount(accountId);
-          if (!account) continue;
+          if (!account) return;
 
           const isWinner = accountId === winner;
           const playerResult = isWinner ? 'win' : (result === 'draw' ? 'draw' : 'loss');
@@ -1127,7 +1133,7 @@ class GameManager {
 
           // 重新读取账号，获取最新等级
           const postExpAccount = await this.accountManager.getAccount(accountId);
-          if (!postExpAccount) continue;
+          if (!postExpAccount) return;
 
           // 计算最新等级
           let newLevel = 1;
@@ -1198,7 +1204,7 @@ class GameManager {
             socket.emit('account_updated', { account: finalAccount });
           }
         }
-      }
+      }));
     } catch (err) {
       logger.error('检查成就失败', { gameId, error: err.message });
     }

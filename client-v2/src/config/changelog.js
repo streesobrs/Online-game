@@ -3,10 +3,19 @@
  *
  * 生成命令：npm run changelog
  * 数据源：git 提交记录（遵循 .trae/rules/git-commit-message.md 提交规范）
- * 生成时间：2026-12-21T17:34:25.418+08:00
+ * 生成时间：2026-12-22T10:25:08.069+08:00
  */
 
 export const CHANGELOG = [
+  {
+    "tag": "Build 942",
+    "name": "修复登录态失效误判及会话竞态问题",
+    "type": "fix",
+    "scope": "全端",
+    "hash": "ad1c2af",
+    "publishedAt": "2026-12-21T17:34:47+08:00",
+    "body": "### 后端改动\n- 新增连接校验期间已完成登录时的会话复用逻辑，避免匿名会话覆盖已绑定账号\n- 登录态失效通知新增携带 token，便于前端区分新旧 token\n- 补建 client_connect 未初始化的会话，确保登录结果成功后 socket 已绑定\n\n### 前端改动\n- 好友拉取接口新增未登录校验，避免空 ID 或空 token 触发 401\n- 401 错误判断仅在携带 token 时处理，匿名请求返回 401 不清理登录态\n- 登录成功后调整本地存储与 store 写入顺序，避免 user 变化触发旧鉴权请求\n- socket 连接逻辑新增 token 跟踪，忽略旧 token 导致的重复失效通知"
+  },
   {
     "tag": "Build 941",
     "name": "新增游戏内快捷反馈系统及斗地主独立经济模块",
