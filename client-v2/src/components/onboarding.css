@@ -21,9 +21,10 @@
 .onboarding-pop {
   position: fixed;
   z-index: 100001;
-  width: min(320px, calc(100vw - 24px));
+  width: min(340px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
-  background: #fff;
+  background: var(--theme-modal-bg, var(--surface, #fff));
+  color: var(--text, #1a202c);
   border-radius: 14px;
   box-shadow: 0 12px 40px rgba(15, 23, 42, 0.35);
   padding: 16px 18px;
@@ -49,13 +50,13 @@
 .onboarding-pop.arrow-up::before {
   top: -16px;
   border-top: none;
-  border-bottom-color: #fff;
+  border-bottom-color: var(--theme-modal-bg, var(--surface, #fff));
 }
 
 .onboarding-pop.arrow-down::before {
   bottom: -16px;
   border-bottom: none;
-  border-top-color: #fff;
+  border-top-color: var(--theme-modal-bg, var(--surface, #fff));
 }
 
 .onboarding-pop-icon {
@@ -66,14 +67,60 @@
 .onboarding-pop-title {
   font-size: 15px;
   font-weight: 700;
-  color: #1a202c;
+  color: var(--text, #1a202c);
 }
 
 .onboarding-pop-text {
   font-size: 13px;
-  color: #718096;
+  color: var(--text-secondary, #718096);
   line-height: 1.7;
-  margin: 6px 0 14px;
+  margin: 6px 0 12px;
+}
+
+/* 步骤进度圆点：可点击跳转到任意步骤 */
+.onboarding-pop-dots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.onboarding-pop-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--border-color, #cbd5e0);
+  cursor: pointer;
+  transition: width 0.15s ease, background 0.15s ease;
+}
+
+.onboarding-pop-dot:hover {
+  background: var(--text-muted, #a0aec0);
+}
+
+.onboarding-pop-dot.active {
+  width: 20px;
+  border-radius: 4px;
+  background: var(--theme-primary, #6366f1);
+}
+
+/* 键盘提示（桌面端） */
+.onboarding-pop-hint {
+  margin: -4px 0 10px;
+  font-size: 10px;
+  color: var(--text-muted, #a0aec0);
+  text-align: right;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+@media (max-width: 768px) {
+  .onboarding-pop-hint {
+    display: none;
+  }
 }
 
 .onboarding-pop-actions {

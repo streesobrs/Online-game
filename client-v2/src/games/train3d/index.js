@@ -16,6 +16,7 @@ import { MAX_SPEED, stepTrain } from './physics.js';
 import { TrainAutopilot } from './autopilot.js';
 import { TrainAudio } from './audio.js';
 import { registerGameFeedback } from '../../core/quickFeedback.js';
+import { startTrain3dTour } from '../../components/onboarding.js';
 
 /** 当前挂载实例的清理函数（路由不会调用视图 cleanup，这里自己兜底） */
 let activeCleanup = null;
@@ -4083,5 +4084,6 @@ for (int i = 0; i < ${PORTAL_CLIP_MAX}; i++) {
     if (id !== 'train3d') cleanupTrain3d();
   });
   activeCleanup = cleanupTrain3d;
+  startTrain3dTour();
   return cleanupTrain3d;
 }

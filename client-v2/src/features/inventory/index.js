@@ -9,6 +9,7 @@ import { toast } from '../../components/toast.js';
 import { modal } from '../../components/modal.js';
 import { go } from '../../core/router.js';
 import { eventBus } from '../../core/eventBus.js';
+import { startInventoryTour } from '../../components/onboarding.js';
 import {
   currentUserId, rarityLabel, rarityColor, formatRemaining, INVENTORY_GROUPS,
 } from '../../utils/shopCatalog.js';
@@ -240,6 +241,7 @@ export function renderInventory(container) {
     renderBuffs();
     renderChips();
     renderGrid();
+    startInventoryTour();
   }
 
   load();

@@ -330,9 +330,9 @@ class AccountManager {
     return crypto.randomBytes(config.security.userIdBytes).toString('hex');
   }
 
-  // 生成会话token（带 HMAC 签名，客户端无法伪造 accountId）
-  generateSessionToken(accountId) {
-    return sessionToken.signSessionToken(accountId);
+  // 生成会话token（带 HMAC 签名，客户端无法伪造 accountId；deviceId 用于绑定登录设备）
+  generateSessionToken(accountId, deviceId = '') {
+    return sessionToken.signSessionToken(accountId, deviceId);
   }
 
   // 验证会话token，成功返回 accountId
@@ -346,6 +346,121 @@ class AccountManager {
       ? account.account.loginHistory
       : [];
     return [...history, { ip: ip || '未知', time, type: type || 'login' }].slice(-10);
+  }
+
+  /** 合并一条登录设备记录（同一 deviceId 覆盖更新，最多保留最近活跃的 10 台） */
+  buildLoginDevices(account, device, time = Date.now(), loginType = 'password') {
+    const list = Array.isArray(account?.account?.loginDevices)
+      ? account.account.loginDevices.slice()
+      : [];
+    if (!device || !device.deviceId) return list;
+    const idx = list.findIndex((d) => d && d.deviceId === device.deviceId);
+    const entry = {
+      deviceId: device.deviceId,
+      name: device.name || '未知设备',
+      ip: device.ip || '',
+      loginType: loginType || 'password',
+      createdAt: idx >= 0 ? (list[idx].createdAt || time) : time,
+      lastLoginAt: time,
+      lastActiveAt: time,
+    };
+    if (idx >= 0) list[idx] = entry;
+    else list.push(entry);
+    list.sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
+    return list.slice(0, 10);
+  }
+
+  /** Token 中绑定的设备是否仍允许登录：无 deviceId（旧 token）或尚未建立设备列表时放行 */
+  isDeviceAllowed(account, deviceId) {
+    if (!deviceId) return true;
+    const list = account?.account?.loginDevices;
+    if (!Array.isArray(list) || list.length === 0) return true;
+    return list.some((d) => d && d.deviceId === deviceId);
+  }
+
+  /** 通过 Token 恢复登录时刷新设备活跃时间；旧 token 未带设备则按本次上报补建 */
+  buildDeviceTouchUpdate(account, device, time = Date.now()) {
+    if (!device || !device.deviceId) return null;
+    const list = Array.isArray(account?.account?.loginDevices)
+      ? account.account.loginDevices.slice()
+      : [];
+    const idx = list.findIndex((d) => d && d.deviceId === device.deviceId);
+    if (idx < 0) {
+      return this.buildLoginDevices(account, device, time, 'token');
+    }
+    list[idx] = {
+      ...list[idx],
+      name: list[idx].name || device.name || '未知设备',
+      ip: device.ip || list[idx].ip || '',
+      lastActiveAt: time,
+    };
+    list.sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
+    return list;
+  }
+
+  /** 读取登录设备列表（附带是否为当前设备标记） */
+  async getLoginDevices(accountId, currentDeviceId = '') {
+    try {
+      const account = await this.getAccount(accountId);
+      if (!account) return { success: false, message: '账号不存在' };
+      const list = Array.isArray(account.account?.loginDevices) ? account.account.loginDevices : [];
+      const devices = list.map((d) => ({
+        deviceId: d.deviceId,
+        name: d.name || '未知设备',
+        ip: d.ip || '',
+        loginType: d.loginType || 'password',
+        createdAt: d.createdAt || 0,
+        lastLoginAt: d.lastLoginAt || 0,
+        lastActiveAt: d.lastActiveAt || d.lastLoginAt || 0,
+        isCurrent: !!currentDeviceId && d.deviceId === currentDeviceId,
+      }));
+      return { success: true, devices };
+    } catch (err) {
+      logger.error('读取登录设备列表失败', { accountId, error: err.message });
+      return { success: false, message: '读取失败' };
+    }
+  }
+
+  /** 移除一台登录设备（对应 Token 将无法再恢复登录） */
+  async revokeLoginDevice(accountId, deviceId) {
+    try {
+      const account = await dataStore.findOne('accounts', { 'account.id': accountId });
+      if (!account) return { success: false, message: '账号不存在' };
+      const list = Array.isArray(account.account?.loginDevices) ? account.account.loginDevices : [];
+      const next = list.filter((d) => d && d.deviceId !== deviceId);
+      if (next.length === list.length) {
+        return { success: false, message: '设备不存在或已下线' };
+      }
+      await dataStore.update('accounts', { 'account.id': accountId }, {
+        'account.loginDevices': next,
+        'account.updatedAt': Date.now(),
+      });
+      return { success: true, devices: next };
+    } catch (err) {
+      logger.error('移除登录设备失败', { accountId, deviceId, error: err.message });
+      return { success: false, message: '操作失败' };
+    }
+  }
+
+  /** 移除除当前设备外的全部登录设备 */
+  async revokeOtherLoginDevices(accountId, currentDeviceId = '') {
+    try {
+      const account = await dataStore.findOne('accounts', { 'account.id': accountId });
+      if (!account) return { success: false, message: '账号不存在' };
+      const list = Array.isArray(account.account?.loginDevices) ? account.account.loginDevices : [];
+      const next = currentDeviceId ? list.filter((d) => d && d.deviceId === currentDeviceId) : [];
+      if (next.length === list.length) {
+        return { success: false, message: '没有其他登录设备' };
+      }
+      await dataStore.update('accounts', { 'account.id': accountId }, {
+        'account.loginDevices': next,
+        'account.updatedAt': Date.now(),
+      });
+      return { success: true, devices: next };
+    } catch (err) {
+      logger.error('移除其他登录设备失败', { accountId, error: err.message });
+      return { success: false, message: '操作失败' };
+    }
   }
 
   // 每周任务配置（进度来自 activity 里的本周计数，奖励通过邮件发放）
@@ -1131,7 +1246,7 @@ class AccountManager {
   }
 
   // 账号密码登录
-  async accountLogin(username, password, ip = '') {
+  async accountLogin(username, password, ip = '', device = null) {
     try {
       logger.info('开始账号登录验证', { username });
 
@@ -1199,11 +1314,14 @@ class AccountManager {
       const loginCount = (account.account?.loginCount || 0) + 1;
       const lastLoginIp = ip || account.account?.lastLoginIp || null;
       const loginHistory = this.buildLoginHistory(account, ip, 'password', now);
+      const deviceInfo = device && device.deviceId ? device : null;
+      const loginDevices = this.buildLoginDevices(account, deviceInfo, now, 'password');
       await dataStore.update('accounts', { 'account.id': account.account.id }, {
         'account.lastLogin': now,
         'account.lastSeen': now,
         'account.lastLoginIp': lastLoginIp,
         'account.loginHistory': loginHistory,
+        'account.loginDevices': loginDevices,
         'account.activity.returnPlayer': returnPlayer,
         'account.activity.longReturnPlayer': longReturnPlayer,
         'account.loginCount': loginCount,
@@ -1221,6 +1339,7 @@ class AccountManager {
           ...account.account,
           lastLoginIp,
           loginHistory,
+          loginDevices,
           security: undefined
         }
       };
@@ -1231,7 +1350,7 @@ class AccountManager {
         data: {
           account: safeAccount,
           permissions: permissions,
-          token: this.generateSessionToken(account.account.id),
+          token: this.generateSessionToken(account.account.id, deviceInfo?.deviceId || ''),
           loginType: 'account',
           // 本次登录新算出的回归标记（safeAccount 里带的是更新前的旧值）
           activity: { returnPlayer, longReturnPlayer }
@@ -1274,9 +1393,10 @@ class AccountManager {
   }
 
   // 验证会话令牌并获取账号信息
-  async verifyTokenAndGetAccount(token) {
+  async verifyTokenAndGetAccount(token, ip = '', deviceHint = null) {
     try {
-      const accountId = this.verifySessionToken(token);
+      const parsed = sessionToken.parseSessionToken(token);
+      const accountId = parsed?.accountId || null;
       if (!accountId) {
         return {
           success: false,
@@ -1292,15 +1412,38 @@ class AccountManager {
         };
       }
 
-      // 更新最后登录时间
-      await this.updateLastSeen(accountId);
+      // 设备管理：Token 绑定的设备被移除后禁止再恢复登录
+      const tokenDeviceId = parsed.deviceId || '';
+      if (tokenDeviceId && !this.isDeviceAllowed(account, tokenDeviceId)) {
+        return {
+          success: false,
+          message: '该设备已被移出登录设备列表，请重新登录'
+        };
+      }
+
+      const now = Date.now();
+      const device = tokenDeviceId
+        ? { deviceId: tokenDeviceId, name: deviceHint?.name || '', ip: ip || '' }
+        : (deviceHint && deviceHint.deviceId ? deviceHint : null);
+      const loginDevices = this.buildDeviceTouchUpdate(account, device, now);
+
+      // 更新最后登录时间（及设备活跃时间）
+      if (loginDevices) {
+        await dataStore.update('accounts', { 'account.id': accountId }, {
+          'account.lastSeen': now,
+          'account.loginDevices': loginDevices,
+          'account.updatedAt': now
+        });
+      } else {
+        await this.updateLastSeen(accountId);
+      }
 
       return {
         success: true,
         data: {
           account: account,
           loginType: account.account?.type || 'guest',
-          token: this.generateSessionToken(accountId)
+          token: this.generateSessionToken(accountId, device?.deviceId || tokenDeviceId)
         }
       };
     } catch (err) {
@@ -1528,8 +1671,9 @@ class AccountManager {
       const salt = crypto.randomBytes(config.security.passwordSaltBytes).toString('hex');
       const hash = await this.hashPasswordAsync(newPassword, salt);
 
-      // 更新账号信息
+      // 更新账号信息（保留二级密码等其他安全字段）
       account.account.security = {
+        ...(account.account.security || {}),
         passwordSalt: salt,
         passwordHash: hash,
         passwordIterations: this.iterations
@@ -1554,7 +1698,7 @@ class AccountManager {
   }
 
   // 创建游客用户
-  async createGuestUser(nickname = null, ip = '') {
+  async createGuestUser(nickname = null, ip = '', device = null) {
     const guestId = this.generateUserId();
     const now = Date.now();
     const guestUser = {
@@ -1570,6 +1714,9 @@ class AccountManager {
         lastLogin: now,
         lastLoginIp: ip || null,
         loginHistory: ip ? [{ ip, time: now, type: 'guest' }] : [],
+        loginDevices: device && device.deviceId
+          ? this.buildLoginDevices({}, device, now, 'guest')
+          : [],
         loginCount: 1,
         profile: {
           avatar: null,
@@ -1710,10 +1857,11 @@ class AccountManager {
   }
 
   // 通过token获取账号信息
-  async getAccountByToken(token, ip = '') {
+  async getAccountByToken(token, ip = '', deviceHint = null) {
     try {
-      // 验证token并获取账号ID
-      const accountId = this.verifySessionToken(token);
+      // 验证token并获取账号ID与绑定设备
+      const parsed = sessionToken.parseSessionToken(token);
+      const accountId = parsed?.accountId || null;
       if (!accountId) {
         return {
           success: false,
@@ -1730,19 +1878,33 @@ class AccountManager {
         };
       }
 
+      const tokenDeviceId = parsed.deviceId || '';
+      if (tokenDeviceId && !this.isDeviceAllowed(account, tokenDeviceId)) {
+        return {
+          success: false,
+          message: '该设备已被移出登录设备列表，请重新登录'
+        };
+      }
+
       // 更新最后登录时间、登录次数、登录 IP 与登录历史
       const now = Date.now();
       const loginCount = (account.account?.loginCount || 0) + 1;
       const lastLoginIp = ip || account.account?.lastLoginIp || null;
       const loginHistory = this.buildLoginHistory(account, ip, 'token', now);
-      await dataStore.update('accounts', { 'account.id': account.account.id }, {
+      const device = tokenDeviceId
+        ? { deviceId: tokenDeviceId, name: deviceHint?.name || '', ip: ip || '' }
+        : (deviceHint && deviceHint.deviceId ? deviceHint : null);
+      const loginDevices = this.buildDeviceTouchUpdate(account, device, now);
+      const updateFields = {
         'account.lastLogin': now,
         'account.lastSeen': now,
         'account.lastLoginIp': lastLoginIp,
         'account.loginHistory': loginHistory,
         'account.loginCount': loginCount,
         'account.updatedAt': now
-      });
+      };
+      if (loginDevices) updateFields['account.loginDevices'] = loginDevices;
+      await dataStore.update('accounts', { 'account.id': account.account.id }, updateFields);
 
       // 获取权限配置
       const config = require('../config');
@@ -1754,7 +1916,7 @@ class AccountManager {
           account: account,
           permissions: permissions,
           loginType: account.account.type === 'guest' ? 'guest' : 'account',
-          token: this.generateSessionToken(accountId) // 每次验证成功刷新token
+          token: this.generateSessionToken(accountId, device?.deviceId || tokenDeviceId) // 每次验证成功刷新token
         }
       };
     } catch (err) {
@@ -2479,17 +2641,18 @@ class AccountManager {
         stats.humanDraws = (stats.humanDraws || 0) + (result === 'draw' ? 1 : 0);
       }
 
-      // 更新逆转连胜：胜利时+1，失败时归零
+      // 更新逆转连胜：仅「曾落后并翻盘」的胜利 +1，其余胜利/失败清零
+      const isComebackWin = result === 'win' && !!(extra && extra.comeback);
       if (result === 'win') {
-        stats.comebackStreak = (stats.comebackStreak || 0) + 1;
+        stats.comebackStreak = isComebackWin ? (stats.comebackStreak || 0) + 1 : 0;
       } else if (result === 'loss') {
         stats.comebackStreak = 0;
       }
 
-      // 更新低等级胜利计数：等级 <= 5 时的胜利
+      // 更新低等级胜利计数：10 级以下（1-9 级）的胜利
       if (result === 'win') {
         const playerLevel = account.account?.profile?.level || 1;
-        if (playerLevel <= 5) {
+        if (playerLevel < 10) {
           stats.lowLevelWins = (stats.lowLevelWins || 0) + 1;
         }
       }
@@ -2523,17 +2686,8 @@ class AccountManager {
         stats.flags.firstGame = true;
       }
 
-      // 检查是否是夜间游戏（匹配成就描述：凌晨2点到6点）
-      const hour = new Date().getHours();
-      if (hour >= 2 && hour <= 6) {
-        stats.flags.nightGame = true;
-      }
-
-      // 检查是否是周末游戏
-      const day = new Date().getDay();
-      if (day === 0 || day === 6) {
-        stats.flags.weekendGame = true;
-      }
+      // 说明：夜间 / 周末游戏不再写入持久 flags，成就判定改为按结算时刻实时计算，
+      // 避免历史夜间游玩记录导致白天也误解锁「夜猫子」「周末玩家」等成就
 
       // 保存更新后的数据
       await dataStore.update('accounts', { 'account.id': id }, {
@@ -3063,6 +3217,7 @@ class AccountManager {
 
       await dataStore.update('accounts', { 'account.id': id }, {
         'account.security': {
+          ...(account.account?.security || {}),
           passwordSalt: newSalt,
           passwordHash: newHash,
           passwordIterations: this.iterations
@@ -3109,6 +3264,7 @@ class AccountManager {
 
       await dataStore.update('accounts', { 'account.id': id }, {
         'account.security': {
+          ...(account.account?.security || {}),
           passwordSalt: salt,
           passwordHash: hash,
           passwordIterations: this.iterations
@@ -3127,6 +3283,267 @@ class AccountManager {
         success: false,
         message: '设置失败，请稍后重试'
       };
+    }
+  }
+
+  // ========== 二级密码（全局安全验证，供下线设备等敏感操作复用） ==========
+
+  /** 账号是否已设置二级密码（含「已启用但哈希损坏」的情况，损坏时按已设置处理，避免静默绕过） */
+  isSecondaryPasswordSet(account) {
+    const sec = account?.account?.security;
+    if (!sec) return false;
+    if (sec.secondaryPasswordSalt && sec.secondaryPasswordHash) return true;
+    return sec.secondaryPasswordEnabled === true;
+  }
+
+  /** 二级密码数据是否损坏（标记已启用但缺少哈希） */
+  isSecondaryPasswordCorrupted(account) {
+    const sec = account?.account?.security || {};
+    return sec.secondaryPasswordEnabled === true && !(sec.secondaryPasswordSalt && sec.secondaryPasswordHash);
+  }
+
+  /** 生成一次性恢复码，形如 ABCD-EFGH-JKLM（去掉易混淆字符） */
+  generateSecondaryRecoveryCode() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.randomBytes(12);
+    let code = '';
+    for (let i = 0; i < 12; i += 1) code += alphabet[bytes[i] % alphabet.length];
+    return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}`;
+  }
+
+  /** 规范化恢复码输入（去分隔符、转大写） */
+  normalizeRecoveryCode(code) {
+    return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  }
+
+  /** 生成二级密码与恢复码的哈希，并写入账号；返回明文恢复码（仅本次返回） */
+  async writeNewSecondaryPassword(accountId, sec, newPassword) {
+    const salt = this.generateSalt();
+    const hash = await this.hashPasswordAsync(newPassword, salt);
+    const recoveryCode = this.generateSecondaryRecoveryCode();
+    const recoveryNormalized = this.normalizeRecoveryCode(recoveryCode);
+    const recoverySalt = this.generateSalt();
+    const recoveryHash = await this.hashPasswordAsync(recoveryNormalized, recoverySalt);
+    const now = Date.now();
+    await dataStore.update('accounts', { 'account.id': accountId }, {
+      'account.security': {
+        ...sec,
+        secondaryPasswordEnabled: true,
+        secondaryPasswordSalt: salt,
+        secondaryPasswordHash: hash,
+        secondaryPasswordIterations: this.iterations,
+        secondaryPasswordSetAt: now,
+        secondaryPasswordRecoverySalt: recoverySalt,
+        secondaryPasswordRecoveryHash: recoveryHash,
+        secondaryPasswordRecoveryIterations: this.iterations,
+        secondaryPasswordRecoverySetAt: now,
+      },
+      'account.updatedAt': now,
+    });
+    return { recoveryCode, now };
+  }
+
+  /** 查询二级密码状态（不返回任何哈希信息） */
+  async getSecondaryPasswordStatus(accountId) {
+    try {
+      const account = await dataStore.findOne('accounts', { 'account.id': accountId });
+      if (!account) return { success: false, message: '账号不存在' };
+      const sec = account.account?.security || {};
+      const enabled = this.isSecondaryPasswordSet(account);
+      return {
+        success: true,
+        enabled,
+        corrupted: this.isSecondaryPasswordCorrupted(account),
+        hasRecoveryCode: !!(sec.secondaryPasswordRecoverySalt && sec.secondaryPasswordRecoveryHash),
+        hasPrimaryPassword: !!(sec.passwordSalt && sec.passwordHash),
+        updatedAt: sec.secondaryPasswordSetAt || 0,
+      };
+    } catch (err) {
+      logger.error('查询二级密码状态失败', { accountId, error: err.message });
+      return { success: false, message: '查询失败' };
+    }
+  }
+
+  /**
+   * 设置 / 修改二级密码
+   * - 首次设置：仅需 newPassword
+   * - 已设置后修改：必须提供正确的 oldPassword
+   * - 每次设置/修改都会生成新的恢复码，旧恢复码同时失效
+   * @returns {{ success: boolean, recoveryCode?: string, ... }}
+   */
+  async setSecondaryPassword(accountId, newPassword, oldPassword = null) {
+    try {
+      const account = await dataStore.findOne('accounts', { 'account.id': accountId });
+      if (!account) return { success: false, message: '账号不存在' };
+      const sec = account.account?.security || {};
+      const hasExisting = this.isSecondaryPasswordSet(account);
+
+      if (this.isSecondaryPasswordCorrupted(account)) {
+        return {
+          success: false,
+          code: 'SECONDARY_PASSWORD_CORRUPTED',
+          message: '二级密码数据异常，请通过「忘记二级密码」使用恢复码或主密码重置',
+        };
+      }
+
+      if (hasExisting) {
+        if (!oldPassword) {
+          return { success: false, code: 'SECONDARY_PASSWORD_REQUIRED', message: '请输入原二级密码' };
+        }
+        const oldIterations = Number(sec.secondaryPasswordIterations) || this.iterations;
+        const valid = await this.verifyPasswordAsync(oldPassword, sec.secondaryPasswordSalt, sec.secondaryPasswordHash, oldIterations);
+        if (!valid) {
+          return { success: false, code: 'SECONDARY_PASSWORD_INVALID', message: '原二级密码错误' };
+        }
+      }
+
+      if (!this.validatePassword(newPassword)) {
+        return { success: false, message: '二级密码长度至少6位' };
+      }
+      if (hasExisting && oldPassword === newPassword) {
+        return { success: false, message: '新二级密码不能与原二级密码相同' };
+      }
+
+      const { recoveryCode, now } = await this.writeNewSecondaryPassword(accountId, sec, newPassword);
+
+      logger.info('二级密码已更新', { accountId });
+      return {
+        success: true,
+        message: hasExisting ? '二级密码修改成功' : '二级密码设置成功',
+        enabled: true,
+        updatedAt: now,
+        recoveryCode,
+      };
+    } catch (err) {
+      logger.error('设置二级密码失败', { accountId, error: err.message });
+      return { success: false, message: '设置失败，请稍后重试' };
+    }
+  }
+
+  /**
+   * 忘记二级密码：使用恢复码重置
+   * @returns {{ success: boolean, recoveryCode?: string, ... }}
+   */
+  async recoverSecondaryPassword(accountId, recoveryCode, newPassword) {
+    try {
+      const account = await dataStore.findOne('accounts', { 'account.id': accountId });
+      if (!account) return { success: false, message: '账号不存在' };
+      const sec = account.account?.security || {};
+      if (!this.isSecondaryPasswordSet(account)) {
+        return { success: false, code: 'SECONDARY_PASSWORD_NOT_SET', message: '尚未设置二级密码' };
+      }
+      if (!sec.secondaryPasswordRecoverySalt || !sec.secondaryPasswordRecoveryHash) {
+        return {
+          success: false,
+          code: 'RECOVERY_CODE_UNAVAILABLE',
+          message: '该账号未保存恢复码，请改用主密码重置或联系管理员',
+        };
+      }
+      const normalized = this.normalizeRecoveryCode(recoveryCode);
+      if (normalized.length !== 12) {
+        return { success: false, code: 'RECOVERY_CODE_INVALID', message: '恢复码格式不正确' };
+      }
+      const iterations = Number(sec.secondaryPasswordRecoveryIterations) || this.iterations;
+      const valid = await this.verifyPasswordAsync(normalized, sec.secondaryPasswordRecoverySalt, sec.secondaryPasswordRecoveryHash, iterations);
+      if (!valid) {
+        return { success: false, code: 'RECOVERY_CODE_INVALID', message: '恢复码错误' };
+      }
+      if (!this.validatePassword(newPassword)) {
+        return { success: false, message: '新二级密码长度至少6位' };
+      }
+
+      const result = await this.writeNewSecondaryPassword(accountId, sec, newPassword);
+      logger.info('二级密码通过恢复码重置', { accountId });
+      return {
+        success: true,
+        message: '二级密码已重置，请保存新的恢复码',
+        enabled: true,
+        updatedAt: result.now,
+        recoveryCode: result.recoveryCode,
+      };
+    } catch (err) {
+      logger.error('恢复码重置二级密码失败', { accountId, error: err.message });
+      return { success: false, message: '重置失败，请稍后重试' };
+    }
+  }
+
+  /**
+   * 忘记二级密码：使用账号主密码重置（仅已设置主密码的账号可用）
+   * @returns {{ success: boolean, recoveryCode?: string, ... }}
+   */
+  async resetSecondaryPasswordByPrimary(accountId, primaryPassword, newPassword) {
+    try {
+      const account = await dataStore.findOne('accounts', { 'account.id': accountId });
+      if (!account) return { success: false, message: '账号不存在' };
+      const sec = account.account?.security || {};
+      if (!this.isSecondaryPasswordSet(account)) {
+        return { success: false, code: 'SECONDARY_PASSWORD_NOT_SET', message: '尚未设置二级密码' };
+      }
+      if (!sec.passwordSalt || !sec.passwordHash) {
+        return {
+          success: false,
+          code: 'PRIMARY_PASSWORD_NOT_SET',
+          message: '该账号未设置主密码，请使用恢复码重置或联系管理员',
+        };
+      }
+      if (!primaryPassword || typeof primaryPassword !== 'string') {
+        return { success: false, code: 'PRIMARY_PASSWORD_REQUIRED', message: '请输入账号主密码' };
+      }
+      const primaryIterations = this.getPasswordIterations(sec);
+      const valid = await this.verifyPasswordAsync(primaryPassword, sec.passwordSalt, sec.passwordHash, primaryIterations);
+      if (!valid) {
+        return { success: false, code: 'PRIMARY_PASSWORD_INVALID', message: '账号主密码错误' };
+      }
+      if (!this.validatePassword(newPassword)) {
+        return { success: false, message: '新二级密码长度至少6位' };
+      }
+
+      const result = await this.writeNewSecondaryPassword(accountId, sec, newPassword);
+      logger.info('二级密码通过主密码重置', { accountId });
+      return {
+        success: true,
+        message: '二级密码已重置，请保存新的恢复码',
+        enabled: true,
+        updatedAt: result.now,
+        recoveryCode: result.recoveryCode,
+      };
+    } catch (err) {
+      logger.error('主密码重置二级密码失败', { accountId, error: err.message });
+      return { success: false, message: '重置失败，请稍后重试' };
+    }
+  }
+
+  /**
+   * 校验二级密码（全局通用）
+   * @returns {{ success: boolean, code?: string, message?: string }}
+   */
+  async verifySecondaryPassword(accountId, password) {
+    try {
+      const account = await dataStore.findOne('accounts', { 'account.id': accountId });
+      if (!account) return { success: false, message: '账号不存在' };
+      const sec = account.account?.security || {};
+      if (!this.isSecondaryPasswordSet(account)) {
+        return { success: false, code: 'SECONDARY_PASSWORD_NOT_SET', message: '尚未设置二级密码，请先设置' };
+      }
+      if (this.isSecondaryPasswordCorrupted(account)) {
+        return {
+          success: false,
+          code: 'SECONDARY_PASSWORD_CORRUPTED',
+          message: '二级密码数据异常，请使用恢复码或主密码重置',
+        };
+      }
+      if (!password || typeof password !== 'string') {
+        return { success: false, code: 'SECONDARY_PASSWORD_REQUIRED', message: '请输入二级密码' };
+      }
+      const iterations = Number(sec.secondaryPasswordIterations) || this.iterations;
+      const valid = await this.verifyPasswordAsync(password, sec.secondaryPasswordSalt, sec.secondaryPasswordHash, iterations);
+      if (!valid) {
+        return { success: false, code: 'SECONDARY_PASSWORD_INVALID', message: '二级密码错误' };
+      }
+      return { success: true };
+    } catch (err) {
+      logger.error('校验二级密码失败', { accountId, error: err.message });
+      return { success: false, message: '校验失败，请稍后重试' };
     }
   }
 

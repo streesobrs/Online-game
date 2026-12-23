@@ -22,7 +22,7 @@ import { eventBus } from '../../core/eventBus.js';
 import * as auth from '../../core/auth.js';
 import { requestReplay, showReplay } from '../replay/index.js';
 import { exportGameData } from '../../games/move-log.js';
-import { resetOnboarding, resetAllTours, startOnboarding, startMailTour, startAssetsTour } from '../../components/onboarding.js';
+import { resetOnboarding, resetAllTours, startOnboarding, startMailTour, startAssetsTour, startProfileTour } from '../../components/onboarding.js';
 import { buildPrivacyRows, mergePrivacy } from '../../components/privacyPanel.js';
 import { titleBadge, applyGlobalAppearance } from '../../utils/cosmetics.js';
 import { frameBackground, frameRingSize } from '../../utils/avatar.js';
@@ -318,6 +318,7 @@ export function renderProfile(container) {
       profileData = null;
     }
     renderAll();
+    startProfileTour();
   }
 
   /** 整体重渲染（信息栏 + Tab + 内容） */
@@ -1211,7 +1212,7 @@ export function renderProfile(container) {
       el('div', { class: 'daily-section-title' }, '🎯 每周任务'),
       el('div', { class: 'daily-task-list' }, taskRows.length
         ? taskRows
-        : [el('div', { class: 'friends-empty' }, '暂无任务')]),
+        : [el('div', { class: 'profile-empty' }, '暂无任务')]),
       el('div', { class: 'daily-note' }, '奖励将通过邮件发放，请到「📬 邮箱」领取'),
     ]);
   }

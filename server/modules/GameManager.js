@@ -618,6 +618,7 @@ class GameManager {
     // 在服务器棋盘上执行移动（保持服务器与客户端同步）
     if (game.board && game.gameType) {
       this.executeMove(game.gameType, game.board, position, move.color);
+      this.updateComebackFlags(game);
     }
 
     // 检查游戏是否结束
@@ -1065,9 +1066,10 @@ class GameManager {
       if (result === 'win' || result === 'resign') {
         const duration = game.endTime - game.startTime;
         const loser = winner === game.player1 ? game.player2 : game.player1;
+        const isComebackWin = !!(game.comebackFlags && game.comebackFlags[winner]);
 
         await Promise.all([
-          this.userManager.updateUserStats(winner, 'win', game.gameType, false, null, duration),
+          this.userManager.updateUserStats(winner, 'win', game.gameType, false, null, duration, { comeback: isComebackWin }),
           this.userManager.updateUserStats(loser, 'loss', game.gameType, false, null, duration)
         ]);
       } else if (result === 'draw') {
@@ -1164,6 +1166,9 @@ class GameManager {
             }
           }
 
+          const comeback = isWinner && !!(game.comebackFlags && game.comebackFlags[accountId]);
+          const luckyWin = isWinner && result === 'resign';
+          const unluckyLoss = playerResult === 'loss' && (result === 'resign' || result === 'timeout');
           const stats = {
             ...postExpAccount.stats,
             ...(postExpAccount.stats?.flags || {}),
@@ -1174,7 +1179,11 @@ class GameManager {
             level: newLevel,
             streak: bestStreak,
             maxStreak: bestMaxStreak,
+            inGame: true,
             result: playerResult,
+            comeback,
+            luckyWin,
+            unluckyLoss,
             silentWin: isWinner && !playerChatted,
             quickGame: gameDuration <= config.gameRewards.quickGameThreshold,
             slowGame: gameDuration >= config.gameRewards.slowGameThreshold,
@@ -1187,6 +1196,7 @@ class GameManager {
             losses: postExpAccount.stats?.totalLosses || 0,
             draws: postExpAccount.stats?.totalDraws || 0,
             gameTypeWins,
+            games: postExpAccount.games,
           };
 
           const unlockedAchievements = await this.achievementManager.checkAchievements(accountId, stats);
@@ -2407,6 +2417,7 @@ class GameManager {
 
     // 执行玩家移动
     this.executeMove(aiGame.gameType, aiGame.board, position, aiGame.currentPlayer);
+    this.updateComebackFlags(aiGame);
 
     // 记录移动
     const move = {
@@ -2529,6 +2540,7 @@ class GameManager {
 
       // 执行 AI 移动
       this.executeMove(aiGame.gameType, aiGame.board, aiMove, aiGame.currentPlayer);
+      this.updateComebackFlags(aiGame);
 
       // 记录移动
       const move = {
@@ -2703,8 +2715,9 @@ class GameManager {
     // 否则客户端收到结束事件立刻拉取成就时可能读到旧进度
     const userSocket = this.userManager.getSocketByAccountId(accountId);
 
-    // 更新用户统计
-    await this.userManager.updateUserStats(accountId, result, aiGame.gameType, true, aiGame.difficulty, aiGame.duration);
+    // 更新用户统计（含本局是否逆转）
+    const aiComeback = result === 'win' && !!(aiGame.comebackFlags && aiGame.comebackFlags[accountId]);
+    await this.userManager.updateUserStats(accountId, result, aiGame.gameType, true, aiGame.difficulty, aiGame.duration, { comeback: aiComeback });
 
     // 给予经验值奖励
     if (accountId && this.accountManager && this.achievementManager) {
@@ -2781,13 +2794,17 @@ class GameManager {
           level: level,
           streak: bestStreak,
           maxStreak: bestMaxStreak,
+          inGame: true,
           result: result,
+          comeback: aiComeback,
+          luckyWin: false,
+          unluckyLoss: false,
           gameDuration: aiGame.duration / 60000,
           aiDifficulty: aiGame.difficulty,
           aiResult: result,
           silentWin: result === 'win' && !playerChatted,
-          quickGame: aiGame.duration <= 5 * 60 * 1000,
-          slowGame: aiGame.duration >= 60 * 60 * 1000,
+          quickGame: aiGame.duration <= config.gameRewards.quickGameThreshold,
+          slowGame: aiGame.duration >= config.gameRewards.slowGameThreshold,
           maxMoves: aiGame.moves ? aiGame.moves.length : 0,
           allGameTypes: account.games && Object.keys(account.games).filter(k => account.games[k].totalGames > 0).length >= 3,
           singleGameType: account.games && Object.keys(account.games).filter(k => account.games[k].totalGames > 0).length === 1 && (account.stats?.totalGames || 0) > 1,
@@ -2796,6 +2813,7 @@ class GameManager {
           losses: account.stats?.totalLosses || 0,
           draws: account.stats?.totalDraws || 0,
           gameTypeWins,
+          games: account.games,
         };
         const unlockedAchievements = await this.achievementManager.checkAchievements(accountId, stats);
         if (unlockedAchievements.length > 0 && userSocket) {
@@ -3204,6 +3222,91 @@ class GameManager {
   }
 
   // ========== 通用游戏方法 ==========
+
+  /**
+   * 判断某个颜色的一方在当前棋盘中是否处于「落后」状态（用于逆转类成就）
+   * @param {string} gameType
+   * @param {Array} board
+   * @param {1|2} playerColor 1=玩家1（红/先手），2=玩家2（黑/后手）
+   * @returns {boolean}
+   */
+  isPlayerBehind(gameType, board, playerColor) {
+    if (!board) return false;
+    const oppColor = playerColor === 1 ? 2 : 1;
+    if (gameType === 'gobang') {
+      // 五子棋：对手已形成 4 连（冲四/活四），视为本方落后
+      return this.hasLineAtLeast(board, oppColor, 4);
+    }
+    if (gameType === 'chinese-chess') {
+      // 象棋：按子力价值比较，对手子力领先即视为落后
+      const side = playerColor === 1 ? 'r' : 'b';
+      const oppSide = playerColor === 1 ? 'b' : 'r';
+      const values = { ju: 9, pao: 4.5, ma: 4, xiang: 2, shi: 2, bing: 1, zu: 1 };
+      let own = 0;
+      let opp = 0;
+      for (const row of board) {
+        for (const cell of row) {
+          if (typeof cell !== 'string') continue;
+          const [s, type] = cell.split('-');
+          const v = values[type] || 0;
+          if (s === side) own += v;
+          else if (s === oppSide) opp += v;
+        }
+      }
+      return opp - own >= 1;
+    }
+    if (gameType === 'go') {
+      // 围棋：简化用盘面棋子数差，对手多 2 子以上（通常由提子造成）视为落后
+      let own = 0;
+      let opp = 0;
+      for (const row of board) {
+        for (const cell of row) {
+          if (cell === playerColor) own += 1;
+          else if (cell === oppColor) opp += 1;
+        }
+      }
+      return opp - own >= 2;
+    }
+    return false;
+  }
+
+  /** 棋盘上某颜色是否存在至少 need 个连续棋子 */
+  hasLineAtLeast(board, color, need) {
+    const dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    for (let r = 0; r < board.length; r += 1) {
+      for (let c = 0; c < board[r].length; c += 1) {
+        if (board[r][c] !== color) continue;
+        for (const [dr, dc] of dirs) {
+          let count = 1;
+          for (let i = 1; i < need; i += 1) {
+            const nr = r + dr * i;
+            const nc = c + dc * i;
+            if (nr >= 0 && nr < board.length && nc >= 0 && nc < board[0].length && board[nr][nc] === color) {
+              count += 1;
+            } else {
+              break;
+            }
+          }
+          if (count >= need) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** 每次落子后刷新双方的「曾落后」标记，供结算时判定逆转 */
+  updateComebackFlags(game) {
+    if (!game || !game.board || !['gobang', 'chinese-chess', 'go'].includes(game.gameType)) return;
+    if (!game.comebackFlags) game.comebackFlags = {};
+    const p1 = game.player1 || game.accountId;
+    const p2 = game.player2 || 'ai';
+    if (p1 && !game.comebackFlags[p1] && this.isPlayerBehind(game.gameType, game.board, 1)) {
+      game.comebackFlags[p1] = true;
+    }
+    if (p2 && p2 !== 'ai' && !game.comebackFlags[p2] && this.isPlayerBehind(game.gameType, game.board, 2)) {
+      game.comebackFlags[p2] = true;
+    }
+  }
 
   // 执行移动
   executeMove(gameType, board, position, player) {

@@ -6,6 +6,7 @@ const config = require('../config');
 const logger = require('../utils/logger');
 const dataStore = require('../utils/dataStore');
 const { getClientIp } = require('../utils/clientIp');
+const { resolveDeviceInfo } = require('../utils/deviceInfo');
 
 class UserManager {
   constructor(accountManager = null) {
@@ -57,15 +58,25 @@ class UserManager {
     let accountId = null;
     let accountData = null;
     let sessionToken = null;
+    let deviceId = '';
 
     try {
+      const socketUa = socket.handshake?.headers?.['user-agent'] || '';
+      const socketIp = getClientIp(socket);
+      const deviceHint = resolveDeviceInfo(
+        { deviceId: data?.deviceId, deviceName: data?.deviceName, userAgent: socketUa },
+        socketUa,
+        socketIp
+      );
+
       // 情况1：客户端提供了保存的token，尝试验证并恢复会话
       if (data && data.token && data.token !== 'none' && this.accountManager) {
-        const tokenResult = await this.accountManager.verifyTokenAndGetAccount(data.token);
+        const tokenResult = await this.accountManager.verifyTokenAndGetAccount(data.token, socketIp, deviceHint);
         if (tokenResult.success) {
           accountId = tokenResult.data.account.account.id;
           accountData = tokenResult.data.account;
-          sessionToken = data.token; // 重用现有token
+          sessionToken = tokenResult.data.token || data.token; // 优先使用刷新后的 token（绑定设备）
+          deviceId = deviceHint.deviceId || '';
           logger.info('通过token恢复会话', { accountId, socketId: socket.id });
         }
       }
@@ -184,6 +195,7 @@ class UserManager {
         existingSession.lastActivity = Date.now();
         existingSession.disconnectedAt = null;
         existingSession.ip = socket.handshake.address;
+        if (deviceId) existingSession.deviceId = deviceId;
         if (accountData && accountData.account) {
           existingSession.accountData = accountData;
           existingSession.nickname = accountData.account.nickname || existingSession.nickname;
@@ -215,6 +227,7 @@ class UserManager {
           socket: socket,
           isReconnect: false,
           token: sessionToken,
+          deviceId: deviceId || '',
           nickname: accountData.account?.nickname || '未登录',
           status: 'online',
           game: null,
@@ -334,11 +347,11 @@ class UserManager {
   }
 
   // 更新用户统计 - 委托给AccountManager
-  async updateUserStats(accountId, result, gameType = null, isAI = false, aiDifficulty = null, duration = null) {
+  async updateUserStats(accountId, result, gameType = null, isAI = false, aiDifficulty = null, duration = null, extra = null) {
     if (this.accountManager) {
       try {
         // 委托给AccountManager处理数据持久化
-        const statsResult = await this.accountManager.updateGameStats(accountId, result, gameType, isAI, aiDifficulty, duration);
+        const statsResult = await this.accountManager.updateGameStats(accountId, result, gameType, isAI, aiDifficulty, duration, extra);
 
         // 更新本地会话数据
         const userSession = this.onlineUsers.get(accountId);
@@ -589,19 +602,26 @@ class UserManager {
   }
 
   // 游客登录 - 分配游客账号
-  async handleGuestLogin(socket) {
+  async handleGuestLogin(socket, data = null) {
     try {
       if (!this.accountManager) {
         return { success: false, message: 'AccountManager不可用' };
       }
 
-      const guestResult = await this.accountManager.createGuestUser(null, getClientIp(socket));
+      const socketUa = socket.handshake?.headers?.['user-agent'] || '';
+      const socketIp = getClientIp(socket);
+      const device = resolveDeviceInfo(
+        { deviceId: data?.deviceId, deviceName: data?.deviceName, userAgent: socketUa },
+        socketUa,
+        socketIp
+      );
+      const guestResult = await this.accountManager.createGuestUser(null, socketIp, device);
       if (!guestResult) {
         return { success: false, message: '创建游客账号失败' };
       }
 
       const accountId = guestResult.account.id;
-      const sessionToken = this.accountManager.generateSessionToken(accountId);
+      const sessionToken = this.accountManager.generateSessionToken(accountId, device.deviceId);
 
       // 更新用户会话
       const userSession = this.getUserBySocketId(socket.id);
@@ -612,6 +632,7 @@ class UserManager {
         // 创建新的游客会话
         userSession.accountId = accountId;
         userSession.token = sessionToken;
+        userSession.deviceId = device.deviceId;
         userSession.nickname = guestResult.account.nickname;
         userSession.accountData = guestResult;
         userSession.accountType = 'guest';

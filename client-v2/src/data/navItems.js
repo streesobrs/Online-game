@@ -278,7 +278,10 @@ export function getDrawerItems({ includeAdmin = false } = {}) {
  * @returns {Array<{id:string, icon:string, name:string}>}
  */
 export function getDrawerFixedItems({ includeAdmin = false } = {}) {
-  const items = [{ id: 'settings', icon: '⚙️', name: '设置' }];
+  const items = [
+    { id: 'settings', icon: '⚙️', name: '设置' },
+    { id: 'tutorial', icon: '🎓', name: '教程中心' },
+  ];
   if (includeAdmin) items.push({ id: 'admin', icon: '🛠️', name: '后台管理' });
   return items;
 }

@@ -21,6 +21,7 @@ import {
   TALENTS, getMeta, talentLevel, upgradeTalent, totalTalentLevels,
 } from './meta.js';
 import { scheduleUpload } from './server-save.js';
+import { startSurvivorCodexTour } from '../../components/onboarding.js';
 
 /** 分页：天赋 + 三类图鉴 */
 const TABS = [
@@ -416,6 +417,7 @@ export function renderSurvivorCodexPage(container = viewRoot()) {
 
   paint();
   container.replaceChildren(page);
+  startSurvivorCodexTour();
 
   function cleanup() {
     if (closed) return;

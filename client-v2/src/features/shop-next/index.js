@@ -15,6 +15,7 @@ import { getUiPrefs } from '../../core/prefs.js';
 import { avatarEl } from '../../utils/avatar.js';
 import { titleBadge, applyCosmetics } from '../../utils/cosmetics.js';
 import { isTestMode } from '../../utils/features.js';
+import { startShopNextTour } from '../../components/onboarding.js';
 import {
   currentUserId, SECTION_META, formatCountdown, rarityRank, effectiveLimit,
   limitText, isLimitReached,
@@ -333,6 +334,7 @@ export function renderShopNext(container) {
       }
       renderHeader();
       if (view === 'street') renderStreet(); else renderFlashView();
+      if (view === 'street') startShopNextTour();
       return;
     }
 

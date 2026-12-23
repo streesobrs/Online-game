@@ -1,5 +1,10 @@
 /* 我的装扮（#/wardrobe）专属样式 */
 
+.shop-next-wardrobe-body {
+  display: flex;
+  flex-direction: column;
+}
+
 .shop-next-wardrobe-preview {
   display: flex;
   align-items: center;

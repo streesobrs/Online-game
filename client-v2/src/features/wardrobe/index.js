@@ -10,6 +10,7 @@ import { modal } from '../../components/modal.js';
 import { avatarEl } from '../../utils/avatar.js';
 import { titleBadge, applyGlobalAppearance } from '../../utils/cosmetics.js';
 import { currentUserId, rarityLabel, rarityColor } from '../../utils/shopCatalog.js';
+import { startWardrobeTour } from '../../components/onboarding.js';
 
 const COSMETIC_GROUPS = [
   { bucket: 'avatars', equipCat: 'avatar', title: '😀 头像', icon: '😀' },
@@ -79,6 +80,7 @@ export function renderWardrobe(container) {
     applyGlobalAppearance(cosmetics, config);
     renderHeader();
     renderBody();
+    startWardrobeTour();
   }
 
   async function refreshCosmetics() {

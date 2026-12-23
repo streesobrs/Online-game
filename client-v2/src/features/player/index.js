@@ -8,6 +8,7 @@ import { store } from '../../core/store.js';
 import { api } from '../../core/api.js';
 import { el, viewRoot } from '../../utils/dom.js';
 import { avatarEl, fetchAvatarData } from '../../utils/avatar.js';
+import { startPlayerTour } from '../../components/onboarding.js';
 
 /** 游戏类型展示元数据（与个人资料页一致） */
 const GAME_META = {
@@ -68,6 +69,7 @@ export function renderPlayerProfile(container = viewRoot()) {
       }
       container.innerHTML = '';
       container.append(buildPage(data, expRes?.data || {}, avData));
+      startPlayerTour();
     })
     .catch(() => { state.textContent = '加载失败'; });
 

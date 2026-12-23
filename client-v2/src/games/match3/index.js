@@ -20,6 +20,7 @@ import { viewRoot, el } from '../../utils/dom.js';
 import { startGameActivity, stopGameActivity } from '../../core/activity.js';
 import { store } from '../../core/store.js';
 import { go } from '../../core/router.js';
+import { startMatch3Tour } from '../../components/onboarding.js';
 
 /**
  * 渲染消消乐视图
@@ -217,6 +218,8 @@ export function renderMatch3(container = viewRoot()) {
   // 养成存档（精华余额 / 祝福等级 / 可领里程碑）同样随服务端变化，菜单上的状态行要跟着刷新
   const offMeta = onRogueMeta(() => currentScreen?.());
   renderMenu();
+  // 首次进入消消乐菜单时触发引导（若即将直接进入指定模式则跳过，避免目标被替换）
+  if (!store.get('games.initMode')) startMatch3Tour();
 
   // 大厅面板里预选的玩法：进入后直接打开对应模式（只消费一次，刷新不再重复）
   const presetMode = store.get('games.initMode');

@@ -330,6 +330,26 @@
   font-size: 13px;
 }
 
+.fb-comments-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.fb-login-tip .lobby-btn {
+  padding: 8px 18px;
+  border: none;
+  border-radius: 8px;
+  background: var(--theme-primary, #4299e1);
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+.fb-login-tip .lobby-btn:hover {
+  filter: brightness(1.05);
+}
+
 /* ===== 评论条目 ===== */
 .fb-comment-item {
   display: flex;

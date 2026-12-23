@@ -15,6 +15,7 @@ import { el } from '../utils/dom.js';
 import { toast } from '../components/toast.js';
 import { go } from './router.js';
 import { socket, emit } from './socket.js';
+import { handleSessionExpired } from './session.js';
 
 let bannerEl = null;        // 维护中横幅
 let scheduleEl = null;      // 维护预告横幅
@@ -264,6 +265,11 @@ export function initSystemEvents() {
   // 被服务端踢下线（管理员踢出 / 封禁 / 长时间未活动）
   eventBus.on('system:kicked', (data) => {
     const reason = data?.reason || '';
+    // 登录设备被移除：清理本地登录态并回到登录页
+    if (data?.code === 'device_revoked') {
+      handleSessionExpired(reason || '该设备已被移出登录设备列表，请重新登录');
+      return;
+    }
     const idle = data?.code === 'inactive' || /长时间未活动/.test(reason);
     if (idle) {
       // 挂机踢出不是封禁：客户端会自动重连并通过 token 恢复登录

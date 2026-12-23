@@ -5,6 +5,7 @@
 .shop-next-lottery-tab-body { display: flex; flex-direction: column; gap: 12px; }
 
 .shop-next-lottery-panel { padding: 16px; }
+.shop-next-lottery-panel.main { background: linear-gradient(135deg, rgba(214, 158, 46, 0.08), rgba(128, 90, 213, 0.06)); }
 .shop-next-lottery-section-title { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
 
 .shop-next-lottery-hero { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
@@ -41,6 +42,7 @@
 
 .shop-next-lottery-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
 .shop-next-lottery-draw-btn { flex-direction: column; padding: 12px 10px; gap: 2px; }
+.shop-next-lottery-draw-btn.ten { background: linear-gradient(135deg, #d69e2e, #b7791f); border-color: transparent; color: #fff; }
 .shop-next-lottery-draw-title { font-size: 15px; font-weight: 800; }
 .shop-next-lottery-draw-cost { font-size: 12px; opacity: 0.85; }
 

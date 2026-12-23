@@ -17,6 +17,7 @@ import { avatarNode } from '../../utils/avatar.js';
 import { showUserCard } from '../../components/userCard.js';
 import { getOnlineUsers, getAllPlayers, loadAllPlayers, subscribeOnlineUsers, sendChallenge } from '../online-players/index.js';
 import { isFriend, isRequested, requestFriend, loadFriends, subscribeFriends } from '../friends/index.js';
+import { startChatTour } from '../../components/onboarding.js';
 
 const MAX_HISTORY = 100; // 每会话保留上限
 const myId = localStorage.getItem('currentAccountId');
@@ -432,6 +433,7 @@ export function renderChat(container = viewRoot()) {
   ]);
   const main = el('div', { class: 'chat-main' }, [panel]);
   container.append(el('div', { class: 'chat-page' }, [sidebar, main]));
+  startChatTour();
 
   // ---- 渲染 ----
   function messageNode(msg) {
@@ -688,6 +690,9 @@ export function initFloatingChat() {
     const visible = panel.style.display !== 'none';
     panel.style.display = visible ? 'none' : 'flex';
     btn.classList.toggle('active', !visible);
-    if (!visible) switchTab(activeTab);
+    if (!visible) {
+      switchTab(activeTab);
+      if (activeTab === 'chat') startChatTour();
+    }
   }
 }

@@ -11,6 +11,7 @@
 import { eventBus } from './eventBus.js';
 import { store } from './store.js';
 import { handleSessionExpired } from './session.js';
+import { getDevicePayload } from '../utils/device.js';
 
 const io = window.io;
 
@@ -96,6 +97,7 @@ socket.on('connect', () => {
     clientVersion,
     clientType: 'v2',
     token: connectTokenSent,
+    ...getDevicePayload(),
   });
   // 连接建立前调用 emit() 暂存的事件（成就/历史等初始化请求）在这里补发
   flushPendingEmits();

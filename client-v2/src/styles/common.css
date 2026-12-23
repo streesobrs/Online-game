@@ -1027,7 +1027,7 @@ select:focus {
     display: none;
 }
 
-/* 底部固定入口：设置 / 后台管理 */
+/* 底部固定入口：设置 / 教程中心 / 后台管理 */
 .nav-drawer-fixed {
     display: flex;
     gap: 8px;
@@ -1036,8 +1036,24 @@ select:focus {
 
 .nav-drawer-fixed .nav-drawer-item {
     flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
     justify-content: center;
+    gap: 4px;
+    padding: 8px 4px;
     border: 1px solid var(--theme-border-color, #e2e8f0);
+    border-radius: 10px;
+    font-size: 12px;
+    line-height: 1.2;
+    text-align: center;
+}
+
+.nav-drawer-fixed .nav-drawer-item__icon {
+    font-size: 18px;
+}
+
+.nav-drawer-fixed .nav-drawer-item__name {
+    white-space: nowrap;
 }
 
 .nav-drawer-legacy {

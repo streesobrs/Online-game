@@ -10,6 +10,7 @@ import { eventBus } from '../../core/eventBus.js';
 import { emit } from '../../core/socket.js';
 import { go } from '../../core/router.js';
 import { el, viewRoot } from '../../utils/dom.js';
+import { startLeaderboardTour } from '../../components/onboarding.js';
 
 const GAME_TYPES = [
   { key: 'all', label: '🏆 全部' },
@@ -216,6 +217,8 @@ export function renderLeaderboard(container = viewRoot()) {
       myRankEl,
     ])
   );
+
+  startLeaderboardTour();
 
   function renderTypes() {
     typeBtnsEl.innerHTML = '';

@@ -546,6 +546,11 @@
   font-size: 28px;
 }
 
+.profile-game-info {
+  flex: 1;
+  min-width: 0;
+}
+
 .profile-game-name {
   font-size: 14px;
   font-weight: 600;
@@ -555,6 +560,13 @@
   font-size: 12px;
   color: var(--text-secondary, #718096);
   margin-top: 2px;
+}
+
+.profile-empty {
+  padding: 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted, #a0aec0);
 }
 
 /* ===== 头像管理 ===== */

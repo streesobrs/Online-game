@@ -12,6 +12,7 @@ import { renderCodexPage } from './rogue/codex.js';
 import { eventBus } from '../../core/eventBus.js';
 import { go } from '../../core/router.js';
 import { viewRoot } from '../../utils/dom.js';
+import { startCodexTour } from '../../components/onboarding.js';
 
 /** 当前挂载的整页图鉴的 cleanup（同路由重进时用来收掉上一个） */
 let activeStop = null;
@@ -29,6 +30,7 @@ export function renderCodexPageView(container = viewRoot()) {
 
   const stopPage = renderCodexPage(container, { onExit: () => go('games') });
   activeStop = stopPage;
+  startCodexTour();
 
   // 离开本路由时退订（同路由重进不下手：那次由上面的 activeStop 兜）
   const off = eventBus.on('route:change', (id) => {

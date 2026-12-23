@@ -21,6 +21,7 @@ import { ensureConnected } from '../../core/socket.js';
 import { avatarEl } from '../../utils/avatar.js';
 import { titleBadge, applyGlobalAppearance } from '../../utils/cosmetics.js';
 import { isTestMode } from '../../utils/features.js';
+import { startShopTour } from '../../components/onboarding.js';
 
 /** 商城商品分类（对应 /api/shop/data 返回的键；delisted 为"下架"聚合分类） */
 const CATEGORIES = [
@@ -285,6 +286,7 @@ export function renderShop(container) {
     applyGlobalAppearance(cosmetics, cosmeticConfig);
     // 抽奖数据独立加载，失败不影响商店主体；未开启测试功能时不请求
     if (isTestMode()) loadLottery();
+    if (activeView === 'shop') startShopTour();
   }
 
   // ---- 一级视图（商城 / 背包） ----

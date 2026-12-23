@@ -15,6 +15,7 @@ import { api } from '../../core/api.js';
 import { go } from '../../core/router.js';
 import { avatarNode } from '../../utils/avatar.js';
 import { renderChangelog } from './changelog.js';
+import { startFeedbackTour } from '../../components/onboarding.js';
 
 // ===== Tab 定义 =====
 const TABS = [
@@ -158,6 +159,7 @@ export function renderFeedback(container = viewRoot()) {
     contentEl,
   ]);
   container.append(pageEl);
+  startFeedbackTour();
 
   // ---- 原反馈模块的局部状态（跨 Tab 切换时需要保留）----
   const fbState = {

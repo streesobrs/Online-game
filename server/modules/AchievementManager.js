@@ -1476,6 +1476,24 @@ class AchievementManager {
     return unlockedAchievements;
   }
 
+  /** 取 Asia/Shanghai 当前小时（0-23）与是否周末，避免受服务器进程时区影响 */
+  getShanghaiTimeParts() {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Shanghai',
+        hour: '2-digit',
+        hourCycle: 'h23',
+        weekday: 'short',
+      }).formatToParts(new Date());
+      const hour = Number(parts.find((p) => p.type === 'hour')?.value || 0);
+      const weekday = parts.find((p) => p.type === 'weekday')?.value || '';
+      return { hour, isWeekend: weekday === 'Sat' || weekday === 'Sun' };
+    } catch (e) {
+      const d = new Date();
+      return { hour: d.getHours(), isWeekend: d.getDay() === 0 || d.getDay() === 6 };
+    }
+  }
+
   // 检查成就条件
   checkCondition(achievement, stats) {
     switch (achievement.type) {
@@ -1487,7 +1505,10 @@ class AchievementManager {
           return stats.draws >= achievement.condition.draws;
         }
         if (achievement.condition.maxMoves !== undefined && achievement.condition.result) {
-          return stats.result === achievement.condition.result && stats.maxMoves <= achievement.condition.maxMoves;
+          return stats.result === achievement.condition.result && Number(stats.maxMoves) <= achievement.condition.maxMoves;
+        }
+        if (achievement.condition.comeback !== undefined && achievement.condition.result) {
+          return Boolean(stats.comeback) && stats.result === achievement.condition.result;
         }
         return false;
       case 'level':
@@ -1654,20 +1675,49 @@ class AchievementManager {
       case 'creative':
         const condition = achievement.condition;
         if (condition.firstGame !== undefined) return stats.firstGame;
-        if (condition.nightGame !== undefined) return stats.nightGame;
-        if (condition.weekendGame !== undefined) return stats.weekendGame;
+        // 时间类成就必须按「当前结算时刻」判定，且固定使用 Asia/Shanghai 时区：
+        // 1. 不能读取 account.stats.flags 里的持久标志（历史夜间/周末游玩过一次就会永远为 true）；
+        // 2. 不能用服务器本地时间（服务器若运行在 UTC，中国白天 10-14 点会被误判成凌晨 2-6 点）
+        // 仅游戏结算场景才判定，避免凌晨/周末登录、聊天时误触发「夜猫子 / 周末战士」
+        if (condition.nightGame !== undefined) {
+          if (!stats.inGame) return false;
+          const { hour } = this.getShanghaiTimeParts();
+          return hour >= 2 && hour <= 6;
+        }
+        if (condition.weekendGame !== undefined) {
+          if (!stats.inGame) return false;
+          return this.getShanghaiTimeParts().isWeekend;
+        }
         if (condition.chatMessages !== undefined) return stats.chatMessages >= condition.chatMessages;
         if (condition.silentWin !== undefined) return stats.silentWin && stats.result === 'win';
         if (condition.comebackStreak !== undefined) return stats.comebackStreak >= condition.comebackStreak;
-        if (condition.allGameTypes !== undefined) return stats.allGameTypes;
-        if (condition.singleGameType !== undefined) return stats.singleGameType;
-        if (condition.quickGame !== undefined) return stats.quickGame;
-        if (condition.slowGame !== undefined) {
-          // 支持 minDuration（分钟）阈值，如持久战之王需要 180 分钟
-          if (condition.minDuration && stats.gameDuration) {
-            return stats.slowGame && stats.gameDuration >= condition.minDuration;
+        // 全能选手 / 专精选手：按三种棋类（五子棋 / 中国象棋 / 围棋）的胜负场判定
+        if (condition.allGameTypes !== undefined) {
+          const games = stats.games;
+          if (games && typeof games === 'object') {
+            return ['gobang', 'chinese-chess', 'go'].every((k) => (games[k]?.wins || 0) >= 1);
           }
-          return stats.slowGame;
+          return stats.allGameTypes;
+        }
+        if (condition.singleGameType !== undefined) {
+          const games = stats.games;
+          if (games && typeof games === 'object') {
+            const played = ['gobang', 'chinese-chess', 'go'].filter((k) => (games[k]?.totalGames || 0) > 0);
+            return played.length === 1 && (games[played[0]]?.wins || 0) >= 20;
+          }
+          return stats.singleGameType;
+        }
+        if (condition.quickGame !== undefined) return Boolean(stats.quickGame);
+        if (condition.slowGame !== undefined) {
+          // 支持 minDuration（分钟）阈值，如持久战之王需要 30 分钟
+          if (condition.minDuration) {
+            return Boolean(stats.slowGame) && Number(stats.gameDuration || 0) >= condition.minDuration;
+          }
+          return Boolean(stats.slowGame);
+        }
+        if (condition.maxMoves !== undefined && condition.result) {
+          return stats.result === condition.result && Number.isFinite(Number(stats.maxMoves))
+            && Number(stats.maxMoves) <= condition.maxMoves;
         }
         if (condition.luckyWin !== undefined) return stats.luckyWin && stats.result === 'win';
         if (condition.unluckyLoss !== undefined) return stats.unluckyLoss && stats.result === 'loss';

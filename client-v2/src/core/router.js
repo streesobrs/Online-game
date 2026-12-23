@@ -13,6 +13,33 @@ import { eventBus } from './eventBus.js';
 
 const ROUTES = new Map();
 
+/** 当前视图返回的 cleanup 函数（路由切换时统一调用，避免计时器/浮钮/监听残留） */
+let viewCleanup = null;
+/** 路由切换序号：异步懒加载完成后用于判断视图是否已过期 */
+let routeSeq = 0;
+
+/** 获取当前路由切换序号 */
+export function getRouteSeq() {
+  return routeSeq;
+}
+
+/** 登记当前视图的 cleanup 函数（懒加载视图在渲染完成后调用） */
+export function setViewCleanup(fn) {
+  viewCleanup = typeof fn === 'function' ? fn : null;
+}
+
+/** 执行并清空上一个视图的 cleanup */
+function runViewCleanup() {
+  const fn = viewCleanup;
+  viewCleanup = null;
+  if (typeof fn !== 'function') return;
+  try {
+    fn();
+  } catch (err) {
+    console.error('[Router] 视图清理失败:', err);
+  }
+}
+
 /**
  * 路由守卫（由 main.js 注册）。
  * @param {string} id - 目标路由 ID
@@ -79,6 +106,9 @@ export function go(id) {
 
 /** 处理 hash 变化 */
 function handleHashChange() {
+  routeSeq += 1;
+  // 先清理上一个视图（停止游戏对局、隐藏快捷反馈浮钮、注销监听等）
+  runViewCleanup();
   // 支持 #/feedback?tab=changelog 这类带查询参数的 hash：路由 id 只取 ? 之前的部分，
   // 查询参数保留在 location.hash 里供页面自行读取（如帮助/反馈页的 Tab 定位）
   const rawHash = window.location.hash.slice(2);
@@ -123,7 +153,8 @@ function handleHashChange() {
 
   const handler = ROUTES.get(id);
   if (handler) {
-    handler();
+    const ret = handler();
+    if (typeof ret === 'function') setViewCleanup(ret);
   } else {
     console.warn(`[Router] 路由未注册: ${id}`);
   }

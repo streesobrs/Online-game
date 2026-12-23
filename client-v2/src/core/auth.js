@@ -12,6 +12,7 @@ import { store } from './store.js';
 import { eventBus } from './eventBus.js';
 import { emit } from './socket.js';
 import { toast } from '../components/toast.js';
+import { getDevicePayload } from '../utils/device.js';
 
 // 与 v1 完全一致的 localStorage key
 export const TOKEN_KEY = 'userToken';
@@ -153,6 +154,7 @@ export function initAuth() {
         emit('account_login', {
           username: pendingRegister.username,
           password: pendingRegister.password,
+          ...getDevicePayload(),
         });
       } else if (!data.success && data.message) {
         toast.error(data.message || '注册失败');
@@ -209,12 +211,12 @@ let pendingSilentUpdate = false;
 
 /** 账号密码登录 */
 export function login(username, password) {
-  emit('account_login', { username, password });
+  emit('account_login', { username, password, ...getDevicePayload() });
 }
 
 /** 游客登录 */
 export function guestLogin() {
-  emit('guest_login');
+  emit('guest_login', { ...getDevicePayload() });
 }
 
 /**

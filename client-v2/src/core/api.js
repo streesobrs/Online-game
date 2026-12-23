@@ -85,6 +85,22 @@ export const api = {
   account: {
     /** 使用兑换码 @param {string} code */
     redeemCode: (userId, code) => api.post('/api/redeem-code', { userId, code }),
+    /** 登录设备列表 */
+    getDevices: (userId) => api.get(`/api/account/devices?userId=${encodeURIComponent(userId || '')}`),
+    /** 移除单台登录设备（需二级密码） */
+    revokeDevice: (userId, deviceId, secondaryPassword) => api.post('/api/account/devices/revoke', { userId, deviceId, secondaryPassword }),
+    /** 移除除当前设备外的全部登录设备（需二级密码） */
+    revokeOtherDevices: (userId, secondaryPassword) => api.post('/api/account/devices/revoke', { userId, allOthers: true, secondaryPassword }),
+    /** 查询二级密码状态 */
+    getSecondaryPasswordStatus: (userId) => api.get(`/api/account/secondary-password?userId=${encodeURIComponent(userId || '')}`),
+    /** 设置 / 修改二级密码 */
+    setSecondaryPassword: (userId, password, oldPassword) => api.post('/api/account/secondary-password/set', { userId, password, oldPassword }),
+    /** 使用恢复码重置二级密码 */
+    recoverSecondaryPassword: (userId, recoveryCode, newPassword) => api.post('/api/account/secondary-password/recover', { userId, recoveryCode, newPassword }),
+    /** 使用账号主密码重置二级密码 */
+    resetSecondaryByPrimary: (userId, primaryPassword, newPassword) => api.post('/api/account/secondary-password/reset-by-primary', { userId, primaryPassword, newPassword }),
+    /** 校验二级密码 */
+    verifySecondaryPassword: (userId, password) => api.post('/api/account/secondary-password/verify', { userId, password }),
   },
 
   shop: {

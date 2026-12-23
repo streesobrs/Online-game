@@ -26,7 +26,7 @@ import { GAMES } from '../../data/navItems.js';
 import { go } from '../../core/router.js';
 import { startGameActivity, stopGameActivity } from '../../core/activity.js';
 import { setShortcutsSuppressed } from '../../utils/shortcut.js';
-import { startGameTour, startSnakeTour } from '../../components/onboarding.js';
+import { startGameTour, startSnakeTour, startGamesTour } from '../../components/onboarding.js';
 import { registerScopeHandler, getBinding, formatCombo } from '../../core/shortcuts.js';
 import { loadCss } from '../../core/lazyCss.js';
 
@@ -1170,10 +1170,19 @@ export function renderGames(container) {
     const difficulty = state.difficulty;
     mainEl.innerHTML = '';
 
+    // AI 对战直接渲染棋盘，需补上对应棋种样式与面板样式（从大厅直接进入 AI 时尚未加载）
+    const aiBoardCss = {
+      'gobang': './src/games/gobang/styles.css',
+      'go': './src/games/go/styles.css',
+      'chinese-chess': './src/games/chinese-chess/styles.css',
+    }[gameType] || './src/games/gobang/styles.css';
+
     try {
       const [mod] = await Promise.all([
         import(`../ai-battle/play.js`),
         loadCss('./src/features/ai-battle/styles.css'),
+        loadCss(aiBoardCss),
+        loadCss('./src/games/panels.css'),
       ]);
       const container = el('div', { class: 'games-play-area' });
       mainEl.append(container);
@@ -1432,6 +1441,7 @@ export function renderGames(container) {
   // ---- 初始化渲染 ----
   renderPicker();
   renderMain();
+  startGamesTour();
 
   // 从好友/聊天等页面接受挑战后跳转过来：直接进入对应联机对局
   const pendingEntry = store.get('pendingMatch');

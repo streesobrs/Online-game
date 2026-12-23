@@ -12,6 +12,7 @@ import { createBoard } from '../../games/gobang/board.js';
 import { createChessBoard } from '../../games/chinese-chess/board.js';
 import { getChessMoves } from '../../games/chinese-chess/rules.js';
 import { registerGameFeedback } from '../../core/quickFeedback.js';
+import { startPuzzleTour } from '../../components/onboarding.js';
 
 /** 把题目棋子转成棋盘数据（0 空 / 1 黑 / 2 白） */
 function buildBoardData(data) {
@@ -341,6 +342,8 @@ export function renderPuzzle(container) {
     el('div', { class: 'puzzle-card' }, [metaEl, boardWrap]),
     el('div', { class: 'puzzle-note text-muted' }, '每日仅首次通关发放奖励，奖励通过邮件发放，请到邮箱领取'),
   ]));
+
+  startPuzzleTour();
 
   const disposeFeedback = registerGameFeedback(() => ({
     gameType: 'puzzle',

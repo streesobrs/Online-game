@@ -13,6 +13,7 @@ import { showUserCard } from '../../components/userCard.js';
 import { getOnlineUsers, subscribeOnlineUsers, sendChallenge } from '../online-players/index.js';
 import { getUiPrefs, setUiPrefs } from '../../core/prefs.js';
 import { go } from '../../core/router.js';
+import { startFriendsTour } from '../../components/onboarding.js';
 
 // ===== 模块级状态（常驻，跨视图保留）=====
 let state = { friends: [], pendingIn: [], pendingOut: [] };
@@ -241,6 +242,8 @@ export function renderFriends(container = viewRoot()) {
     el('div', { class: 'friends-section-note' }, '离线好友也可私信，消息在其上线后可查看'),
     listBox,
   ]));
+
+  startFriendsTour();
 
   // 在线快照 + 行索引：状态变化时只更新对应行，避免整表重绘
   const onlineMap = new Map();

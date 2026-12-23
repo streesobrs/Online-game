@@ -19,6 +19,7 @@ import { createFullscreen } from '../../utils/fullscreen.js';
 import { sfx } from '../../core/sfx.js';
 import { classify, TYPE_LABEL } from './rules.js';
 import { registerGameFeedback } from '../../core/quickFeedback.js';
+import { startDouDiZhuTour } from '../../components/onboarding.js';
 
 let activeCleanup = null;
 
@@ -191,6 +192,7 @@ export function renderDouDiZhu(container = viewRoot()) {
   const stage = el('div', { class: 'ddz-stage' });
   wrap.append(topbar, stage);
   container.replaceChildren(wrap);
+  startDouDiZhuTour();
 
   const state = {
     view: 'idle', // idle | playing | ended

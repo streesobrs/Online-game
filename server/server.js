@@ -13,6 +13,7 @@ const dataStore = require('./utils/dataStore');
 const sessionTokenUtil = require('./utils/sessionToken');
 const runtimeConfig = require('./modules/runtimeConfig');
 const { getClientIp } = require('./utils/clientIp');
+const { resolveDeviceInfo } = require('./utils/deviceInfo');
 
 // 初始化运行时配置（从磁盘加载覆盖值，必须在使用config之前调用）
 runtimeConfig.init(config);
@@ -964,6 +965,193 @@ app.post('/api/auth/verify', (req, res) => {
     res.json({ success: true, message: 'Token有效' });
   } else {
     res.json({ success: false, message: 'Token无效' });
+  }
+});
+
+// ========== 登录设备管理 API ==========
+
+/** 从请求头 Authorization 中解析当前 Token 绑定的设备 ID */
+function getTokenDeviceId(req) {
+  const authorization = String(req.headers.authorization || '');
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+  const parsed = token ? sessionTokenUtil.parseSessionToken(token) : null;
+  return parsed?.deviceId || '';
+}
+
+/** 踢下线被移除设备的在线会话 */
+function kickRevokedDeviceSessions(accountId, revokedDeviceIds) {
+  if (!accountId || !revokedDeviceIds || revokedDeviceIds.length === 0) return;
+  const revoked = new Set(revokedDeviceIds);
+  for (const session of userManager.onlineUsers.values()) {
+    if (!session || session.accountId !== accountId) continue;
+    if (!session.deviceId || !revoked.has(session.deviceId)) continue;
+    try {
+      session.socket?.emit('kicked', {
+        reason: '该设备已被移出登录设备列表，请重新登录',
+        code: 'device_revoked'
+      });
+      session.socket?.disconnect(true);
+    } catch (e) { /* 忽略断开异常 */ }
+  }
+}
+
+// ========== 二级密码 API（全局通用安全验证） ==========
+
+// 查询二级密码状态
+app.get('/api/account/secondary-password', authenticateUser, requireSelf((req) => req.query.userId), async (req, res) => {
+  try {
+    const result = await accountManager.getSecondaryPasswordStatus(req.query.userId);
+    if (!result.success) return res.status(400).json({ success: false, message: result.message || '查询失败' });
+    res.json({
+      success: true,
+      enabled: !!result.enabled,
+      corrupted: !!result.corrupted,
+      hasRecoveryCode: !!result.hasRecoveryCode,
+      hasPrimaryPassword: !!result.hasPrimaryPassword,
+      updatedAt: result.updatedAt || 0,
+    });
+  } catch (err) {
+    logger.error('查询二级密码状态失败', { error: err.message });
+    res.status(500).json({ success: false, message: '查询失败' });
+  }
+});
+
+// 设置 / 修改二级密码（返回一次性恢复码，仅本次可见）
+app.post('/api/account/secondary-password/set', authenticateUser, requireSelf((req) => req.body.userId), async (req, res) => {
+  try {
+    const { userId, password, oldPassword } = req.body || {};
+    const result = await accountManager.setSecondaryPassword(userId, password, oldPassword);
+    if (!result.success) {
+      return res.status(400).json({ success: false, code: result.code, message: result.message || '设置失败' });
+    }
+    res.json({
+      success: true,
+      message: result.message,
+      enabled: true,
+      updatedAt: result.updatedAt || 0,
+      recoveryCode: result.recoveryCode || '',
+    });
+  } catch (err) {
+    logger.error('设置二级密码失败', { error: err.message });
+    res.status(500).json({ success: false, message: '设置失败' });
+  }
+});
+
+// 忘记二级密码：使用恢复码重置
+app.post('/api/account/secondary-password/recover', authenticateUser, requireSelf((req) => req.body.userId), async (req, res) => {
+  try {
+    const { userId, recoveryCode, newPassword } = req.body || {};
+    const result = await accountManager.recoverSecondaryPassword(userId, recoveryCode, newPassword);
+    if (!result.success) {
+      return res.status(400).json({ success: false, code: result.code, message: result.message || '重置失败' });
+    }
+    res.json({
+      success: true,
+      message: result.message,
+      enabled: true,
+      updatedAt: result.updatedAt || 0,
+      recoveryCode: result.recoveryCode || '',
+    });
+  } catch (err) {
+    logger.error('恢复码重置二级密码失败', { error: err.message });
+    res.status(500).json({ success: false, message: '重置失败' });
+  }
+});
+
+// 忘记二级密码：使用账号主密码重置
+app.post('/api/account/secondary-password/reset-by-primary', authenticateUser, requireSelf((req) => req.body.userId), async (req, res) => {
+  try {
+    const { userId, primaryPassword, newPassword } = req.body || {};
+    const result = await accountManager.resetSecondaryPasswordByPrimary(userId, primaryPassword, newPassword);
+    if (!result.success) {
+      return res.status(400).json({ success: false, code: result.code, message: result.message || '重置失败' });
+    }
+    res.json({
+      success: true,
+      message: result.message,
+      enabled: true,
+      updatedAt: result.updatedAt || 0,
+      recoveryCode: result.recoveryCode || '',
+    });
+  } catch (err) {
+    logger.error('主密码重置二级密码失败', { error: err.message });
+    res.status(500).json({ success: false, message: '重置失败' });
+  }
+});
+
+// 校验二级密码（供前端弹窗预校验，或未来其他模块调用；服务端敏感操作仍需各自校验）
+app.post('/api/account/secondary-password/verify', authenticateUser, requireSelf((req) => req.body.userId), async (req, res) => {
+  try {
+    const { userId, password } = req.body || {};
+    const result = await accountManager.verifySecondaryPassword(userId, password);
+    res.json({ success: true, valid: !!result.success, code: result.code, message: result.message || '' });
+  } catch (err) {
+    logger.error('校验二级密码失败', { error: err.message });
+    res.status(500).json({ success: false, message: '校验失败' });
+  }
+});
+
+// 获取当前账号的登录设备列表
+app.get('/api/account/devices', authenticateUser, requireSelf((req) => req.query.userId), async (req, res) => {
+  try {
+    const userId = req.query.userId;
+    const currentDeviceId = getTokenDeviceId(req);
+    const result = await accountManager.getLoginDevices(userId, currentDeviceId);
+    if (!result.success) {
+      return res.status(400).json({ success: false, message: result.message || '读取失败' });
+    }
+    res.json({ success: true, devices: result.devices, currentDeviceId });
+  } catch (err) {
+    logger.error('获取登录设备列表失败', { error: err.message });
+    res.status(500).json({ success: false, message: '获取失败' });
+  }
+});
+
+// 移除登录设备（单台或除当前设备外的全部）
+app.post('/api/account/devices/revoke', authenticateUser, requireSelf((req) => req.body.userId), async (req, res) => {
+  try {
+    const { userId, deviceId, allOthers, secondaryPassword } = req.body || {};
+    const currentDeviceId = getTokenDeviceId(req);
+
+    // 下线设备属于敏感操作，必须校验二级密码
+    const verifyResult = await accountManager.verifySecondaryPassword(userId, secondaryPassword);
+    if (!verifyResult.success) {
+      return res.status(400).json({ success: false, code: verifyResult.code, message: verifyResult.message || '二级密码校验失败' });
+    }
+
+    if (allOthers) {
+      if (!currentDeviceId) {
+        return res.status(400).json({ success: false, message: '当前设备未绑定，请重新登录后再操作' });
+      }
+      const before = await accountManager.getLoginDevices(userId, currentDeviceId);
+      const revokedIds = (before.devices || [])
+        .filter((d) => !d.isCurrent)
+        .map((d) => d.deviceId);
+      const result = await accountManager.revokeOtherLoginDevices(userId, currentDeviceId);
+      if (!result.success) {
+        return res.status(400).json({ success: false, message: result.message || '操作失败' });
+      }
+      kickRevokedDeviceSessions(userId, revokedIds);
+      const after = await accountManager.getLoginDevices(userId, currentDeviceId);
+      return res.json({ success: true, message: '已下线其他设备', devices: after.devices || [] });
+    }
+
+    if (!deviceId) {
+      return res.status(400).json({ success: false, message: '缺少设备 ID' });
+    }
+    if (currentDeviceId && deviceId === currentDeviceId) {
+      return res.status(400).json({ success: false, message: '不能移除当前正在使用的设备' });
+    }
+    const result = await accountManager.revokeLoginDevice(userId, deviceId);
+    if (!result.success) {
+      return res.status(400).json({ success: false, message: result.message || '操作失败' });
+    }
+    kickRevokedDeviceSessions(userId, [deviceId]);
+    const after = await accountManager.getLoginDevices(userId, currentDeviceId);
+    res.json({ success: true, message: '已下线该设备', devices: after.devices || [] });
+  } catch (err) {
+    logger.error('移除登录设备失败', { error: err.message });
+    res.status(500).json({ success: false, message: '操作失败' });
   }
 });
 
@@ -3014,6 +3202,7 @@ async function checkSurvivorAchievements(accountId, saveRecord) {
       ...stats,
       ...(stats.flags || {}),
       ...activity,
+      inGame: true,
       level: account.account?.profile?.level || 1,
       streak: gameTypeStats.bestStreak,
       maxStreak: gameTypeStats.bestMaxStreak,
@@ -3023,6 +3212,7 @@ async function checkSurvivorAchievements(accountId, saveRecord) {
       losses: stats.totalLosses || 0,
       draws: stats.totalDraws || 0,
       badges: stats.badges || 0,
+      games: account.games,
       ...gameTypeStats,
       timestamp: Date.now(),
     });
@@ -3281,7 +3471,7 @@ io.on('connection', (socket) => {
   socket.on('guest_login', async (data) => {
     logger.info('收到游客登录请求', { socketId: socket.id });
 
-    const result = await userManager.handleGuestLogin(socket);
+    const result = await userManager.handleGuestLogin(socket, data);
 
     if (result.success) {
       const account = result.data.account;
@@ -3425,7 +3615,14 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const result = await accountManager.accountLogin(username, password, getClientIp(socket));
+    const loginIp = getClientIp(socket);
+    const loginUa = socket.handshake?.headers?.['user-agent'] || '';
+    const loginDevice = resolveDeviceInfo(
+      { deviceId: data?.deviceId, deviceName: data?.deviceName, userAgent: loginUa },
+      loginUa,
+      loginIp
+    );
+    const result = await accountManager.accountLogin(username, password, loginIp, loginDevice);
 
     if (result.success) {
       clearLoginFailures(loginKey);
@@ -3444,6 +3641,7 @@ io.on('connection', (socket) => {
           socket,
           isReconnect: false,
           token: result.data.token,
+          deviceId: loginDevice.deviceId,
           nickname: result.data.account.account?.nickname || '未登录',
           accountType: result.data.account.account?.type || 'registered',
           status: 'online',
@@ -3464,6 +3662,7 @@ io.on('connection', (socket) => {
         // 更新用户会话为登录账号
         userSession.accountData = result.data.account;
         userSession.token = result.data.token;
+        userSession.deviceId = loginDevice.deviceId;
         userSession.nickname = result.data.account.account?.nickname || userSession.nickname;
         userSession.accountType = result.data.account.account?.type || userSession.accountType || 'registered';
 
@@ -3754,12 +3953,20 @@ io.on('connection', (socket) => {
   // 通过token获取账号信息
   socket.on('get_account_by_token', async (data) => {
     const { token } = data;
-    const result = await accountManager.getAccountByToken(token, getClientIp(socket));
+    const tokenUa = socket.handshake?.headers?.['user-agent'] || '';
+    const tokenIp = getClientIp(socket);
+    const tokenDevice = resolveDeviceInfo(
+      { deviceId: data?.deviceId, deviceName: data?.deviceName, userAgent: tokenUa },
+      tokenUa,
+      tokenIp
+    );
+    const result = await accountManager.getAccountByToken(token, tokenIp, tokenDevice);
 
     // 创建用户会话，确保后续操作（如转正）能拿到 accountId
     if (result.success && result.data) {
       const accountId = result.data.account?.account?.id || result.data.account?.id;
       if (accountId) {
+        const tokenDeviceId = sessionTokenUtil.parseSessionToken(token)?.deviceId || tokenDevice.deviceId;
         let userSession = userManager.getUserBySocketId(socket.id);
         if (!userSession) {
           userSession = {
@@ -3767,6 +3974,7 @@ io.on('connection', (socket) => {
             socketId: socket.id,
             accountId: accountId,
             token: token,
+            deviceId: tokenDeviceId,
             nickname: result.data.account?.account?.nickname || result.data.account?.nickname || '玩家',
             accountType: result.data.account?.account?.type || 'guest',
             accountData: result.data,
@@ -3783,6 +3991,7 @@ io.on('connection', (socket) => {
         } else {
           userSession.accountData = result.data;
           userSession.token = token;
+          userSession.deviceId = tokenDeviceId;
           userSession.accountId = accountId;
           userManager.socketToAccount.set(socket.id, accountId);
           userManager.onlineUsers.set(accountId, userSession);
@@ -4585,6 +4794,9 @@ io.on('connection', (socket) => {
 
     const accountId = user.accountId;
     const { score, highScore: clientHighScore, gameType, moveHistory } = data;
+    // 贪吃蛇真实时长：取第一步时间戳到结算时刻，供快速/慢速/持久战成就判定
+    const snakeStartTime = moveHistory && moveHistory.length > 0 ? moveHistory[0].timestamp : null;
+    const snakeDuration = snakeStartTime ? Math.max(0, Date.now() - snakeStartTime) : 0;
 
     try {
       // 记录游戏结束日志（无论用户是否登录）
@@ -4601,7 +4813,7 @@ io.on('connection', (socket) => {
           score: score,
           gameType: gameType,
           moveHistory: moveHistory,
-          startTime: moveHistory && moveHistory.length > 0 ? moveHistory[0].timestamp : Date.now(),
+          startTime: snakeStartTime || Date.now(),
           endTime: Date.now()
         });
       }
@@ -4624,8 +4836,8 @@ io.on('connection', (socket) => {
           );
 
           // 只更新具体字段，避免覆盖 security 等敏感字段
+          // 注意：games.snake.totalGames 由下方 updateGameStats 统一累加，这里不再重复 +1
           const snakeUpdates = {
-            'games.snake.totalGames': currentGames + 1,
             'games.snake.totalScore': currentScore + score,
             'games.snake.highScore': newHighScore,
             'games.snake.lastPlayedAt': Date.now(),
@@ -4649,7 +4861,7 @@ io.on('connection', (socket) => {
           // 更新游戏统计数据（用于排行榜）
           // 贪吃蛇游戏：如果分数大于100，则认为是获胜
           const result = score > config.snakeRewards.winScoreThreshold ? 'win' : 'loss';
-          await gameManager.accountManager.updateGameStats(accountId, result, 'snake', false, null, null);
+          await gameManager.accountManager.updateGameStats(accountId, result, 'snake', false, null, snakeDuration || null);
 
           // 给予经验值奖励（基于分数）
           if (gameManager.accountManager) {
@@ -4707,19 +4919,22 @@ io.on('connection', (socket) => {
             level: snakeLevel,
             streak: snakeBestStreak,
             maxStreak: snakeBestMaxStreak,
+            inGame: true,
             result: isWinner ? 'win' : 'loss',
             silentWin: true,
             lonerWin: true,
             allGameTypes: playedGameTypes >= 3,
             singleGameType: playedGameTypes === 1 && (postAccount.stats?.totalGames || 0) > 1,
-            quickGame: score < 50,
-            slowGame: score > 300,
-            maxMoves: moveHistory ? moveHistory.length : 0,
+            quickGame: snakeDuration > 0 && snakeDuration <= config.gameRewards.quickGameThreshold,
+            slowGame: snakeDuration >= config.gameRewards.slowGameThreshold,
+            gameDuration: snakeDuration / 60000,
+            maxMoves: moveHistory && moveHistory.length > 0 ? moveHistory.length : 99999,
             wins: postAccount.stats?.totalWins || 0,
             losses: postAccount.stats?.totalLosses || 0,
             draws: postAccount.stats?.totalDraws || 0,
             gameTypeWins,
             gameTypeHighScores,
+            games: postAccount.games,
             timestamp: Date.now()
           });
           // 贪吃蛇结束解锁的成就需通知客户端（对齐棋类/AI 对战：成就解锁弹窗）
@@ -5027,6 +5242,7 @@ io.on('connection', (socket) => {
             ...postAccount.stats,
             ...(postAccount.stats?.flags || {}),
             ...(postAccount.account?.activity || {}),
+            inGame: true,
             gameType: 'match3',
             score: safeScore,
             stars: starCount,
@@ -5038,6 +5254,10 @@ io.on('connection', (socket) => {
             wins: postAccount.stats?.totalWins || 0,
             losses: postAccount.stats?.totalLosses || 0,
             draws: postAccount.stats?.totalDraws || 0,
+            quickGame: safeDuration > 0 && safeDuration <= config.gameRewards.quickGameThreshold,
+            slowGame: safeDuration >= config.gameRewards.slowGameThreshold,
+            gameDuration: safeDuration / 60000,
+            games: postAccount.games,
             ...gameTypeStats,
             // 本局事件态：本局通关立刻解锁，不必等下一次读档
             rogueWin: mode === 'rogue' && rogueWin === true,
@@ -5373,17 +5593,18 @@ io.on('connection', (socket) => {
   }
 
   // 全局聊天
-  socket.on('chat_global', (data) => {
+  socket.on('chat_global', async (data) => {
     if (config.system.maintenanceEnabled && config.system.maintenanceBlockChat && !adminManager.isAdmin(socket)) {
       socket.emit('chat_error', { message: config.system.maintenanceMessage || '系统维护中' });
       return;
     }
     const result = chatManager.handleGlobalChat(socket.id, data, io);
     if (result.success) {
-      // 聊天消息后检查成就（话痨等即时解锁）
+      // 等待聊天计数落库后再检查成就，避免第 50/200 条延迟一条才解锁
+      if (result.statsPromise) await result.statsPromise.catch(() => {});
       const userSession = userManager.getUserBySocketId(socket.id);
       if (userSession && userSession.accountId) {
-        checkChatAchievements(userSession.accountId, socket);
+        await checkChatAchievements(userSession.accountId, socket);
       }
     } else {
       socket.emit('chat_error', { message: result.message });
@@ -5399,17 +5620,18 @@ io.on('connection', (socket) => {
   });
 
   // 游戏内聊天
-  socket.on('chat_game', (data) => {
+  socket.on('chat_game', async (data) => {
     if (config.system.maintenanceEnabled && config.system.maintenanceBlockChat && !adminManager.isAdmin(socket)) {
       socket.emit('chat_error', { message: config.system.maintenanceMessage || '系统维护中' });
       return;
     }
     const result = chatManager.handleGameChat(socket.id, data, io);
     if (result.success) {
-      // 聊天消息后检查成就（话痨等即时解锁；局内消息也计入统计）
+      // 等待计数落库后再检查成就（话痨等即时解锁；局内消息也计入统计）
+      if (result.statsPromise) await result.statsPromise.catch(() => {});
       const userSession = userManager.getUserBySocketId(socket.id);
       if (userSession && userSession.accountId) {
-        checkChatAchievements(userSession.accountId, socket);
+        await checkChatAchievements(userSession.accountId, socket);
       }
     } else {
       socket.emit('chat_error', { message: result.message });

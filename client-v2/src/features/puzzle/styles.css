@@ -78,6 +78,13 @@
   max-width: 560px;
 }
 
+.puzzle-board-area {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+
 .puzzle-board-wrap.solved .gobang-cell {
   cursor: default;
 }

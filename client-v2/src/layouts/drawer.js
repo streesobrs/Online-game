@@ -30,6 +30,17 @@ const DRAG_TOLERANCE = 6;
 /** 默认纵向位置：视口高度的 38% 处 */
 const DEFAULT_TOP_RATIO = 0.38;
 
+/** 当前挂载的抽屉开关函数（供新手引导等外部打开/收起侧边栏） */
+let activeSetOpen = null;
+
+/**
+ * 打开或收起当前侧边栏（未启用侧边栏时无效果）
+ * @param {boolean} open
+ */
+export function setNavDrawerOpen(open) {
+  if (typeof activeSetOpen === 'function') activeSetOpen(!!open);
+}
+
 /**
  * 渲染全局抽屉
  * @param {HTMLElement} container - 挂载容器（#drawer-root，position: fixed 覆盖全屏）
@@ -51,6 +62,7 @@ export function renderNavDrawer(container) {
     root.classList.toggle('open', open);
     handle.setAttribute('title', open ? '收起菜单' : '打开菜单');
   };
+  activeSetOpen = setOpen;
 
   /** 当前登录用户 id（与账号条取法保持一致） */
   function currentUserId() {
@@ -335,6 +347,7 @@ export function renderNavDrawer(container) {
 
   return () => {
     destroyed = true;
+    if (activeSetOpen === setOpen) activeSetOpen = null;
     unsubscribeUser();
     unsubscribeView();
     unsubscribeBadge();

@@ -30,12 +30,14 @@ import { isCustomized } from '../../core/shortcuts.js';
 import { getDrawerItems, getDrawerFixedItems } from '../../data/navItems.js';
 import { isTestMode, setTestMode } from '../../utils/features.js';
 import { getShopUi, setShopUi } from '../../utils/shopUi.js';
+import { startSettingsTour } from '../../components/onboarding.js';
 import { getNavPrefs, setNavPrefs } from '../../layouts/mode.js';
 import { store } from '../../core/store.js';
 import { eventBus } from '../../core/eventBus.js';
 import { getCurrentTheme, getThemeList } from '../themes/index.js';
 import { avatarEl, fetchAvatarData } from '../../utils/avatar.js';
 import { titleBadge } from '../../utils/cosmetics.js';
+import { requireSecondaryPassword, openSecondaryPasswordModal } from '../../utils/secondaryPassword.js';
 import {
   START_PAGE_OPTIONS, ANIM_SPEED_OPTIONS, DENSITY_OPTIONS,
   TOAST_POSITION_OPTIONS, TOAST_DIRECTION_OPTIONS, TOAST_DURATION_OPTIONS,
@@ -180,8 +182,9 @@ const HUB_SECTIONS = [
   },
   {
     title: '🕰️ 客户端与引导',
-    hint: '切换旧版界面或重新查看新手指引。',
+    hint: '切换旧版界面、打开教程中心或重新查看新手指引。',
     items: [
+      { id: 'tutorial', icon: '🎓', name: '教程中心', hint: '查看并重看全部引导' },
       { id: '__legacy', icon: '🕰️', name: '旧版客户端', hint: '切回旧版界面' },
       { id: '__tour', icon: '🧭', name: '重放新手指引', hint: '重新查看引导气泡' },
     ],
@@ -362,6 +365,136 @@ function buildAccountOverviewSection() {
     avatarHost.append(avatarEl(cosmetics, cosmeticConfig, 48));
   })();
   return section('👤 账号概览', null, [host]);
+}
+
+/** 相对时间文案（登录设备最近活跃） */
+function formatDeviceTime(ts) {
+  const t = Number(ts) || 0;
+  if (!t) return '未知';
+  const diff = Date.now() - t;
+  if (diff < 60 * 1000) return '刚刚';
+  if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分钟前`;
+  if (diff < 24 * 60 * 60 * 1000) return `${Math.floor(diff / 3600000)} 小时前`;
+  if (diff < 30 * 24 * 60 * 60 * 1000) return `${Math.floor(diff / 86400000)} 天前`;
+  try {
+    return new Date(t).toLocaleDateString('zh-CN');
+  } catch (e) {
+    return '较早';
+  }
+}
+
+/**
+ * 登录设备管理：展示当前账号登录过的设备（当前设备置顶标记），
+ * 支持下线单台设备或一键下线其他设备（被移除设备的 Token 将失效）。
+ */
+function buildDeviceSection() {
+  const userId = localStorage.getItem('currentAccountId') || '';
+  const listHost = el('div', { class: 'settings-device-list' }, [
+    el('div', { class: 'settings-device-empty' }, '⏳ 正在读取登录设备…'),
+  ]);
+  let devices = [];
+  let revokeAllBtn = null;
+
+  const renderList = () => {
+    listHost.innerHTML = '';
+    if (!devices.length) {
+      listHost.append(el('div', { class: 'settings-device-empty' }, '暂无登录设备记录'));
+      if (revokeAllBtn) revokeAllBtn.disabled = true;
+      return;
+    }
+    devices.forEach((d) => {
+      const isPc = /Windows|macOS|Linux/i.test(d.name || '');
+      const metaParts = [];
+      if (d.ip) metaParts.push(`IP ${d.ip}`);
+      metaParts.push(`最近活跃：${formatDeviceTime(d.lastActiveAt || d.lastLoginAt)}`);
+      const row = el('div', { class: 'settings-device-item' + (d.isCurrent ? ' current' : '') }, [
+        el('span', { class: 'settings-device-icon' }, isPc ? '💻' : '📱'),
+        el('div', { class: 'settings-device-info' }, [
+          el('div', { class: 'settings-device-name-row' }, [
+            el('span', { class: 'settings-device-name', title: d.name || '未知设备' }, d.name || '未知设备'),
+            d.isCurrent ? el('span', { class: 'settings-device-tag' }, '当前设备') : null,
+          ]),
+          el('div', { class: 'settings-device-meta' }, metaParts.join(' · ')),
+        ]),
+        d.isCurrent ? null : el('button', {
+          class: 'settings-device-btn',
+          type: 'button',
+          onClick: async () => {
+            const secondaryPassword = await requireSecondaryPassword({
+              reason: `下线「${d.name || '未知设备'}」`,
+            });
+            if (!secondaryPassword) return;
+            try {
+              const res = await api.account.revokeDevice(userId, d.deviceId, secondaryPassword);
+              devices = res?.devices || devices.filter((x) => x.deviceId !== d.deviceId);
+              renderList();
+              toast.success(res?.message || '已下线该设备');
+            } catch (err) {
+              toast.error(err.message || '下线失败');
+            }
+          },
+        }, '下线'),
+      ]);
+      listHost.append(row);
+    });
+    if (revokeAllBtn) {
+      revokeAllBtn.disabled = devices.filter((d) => !d.isCurrent).length === 0;
+    }
+  };
+
+  const load = async () => {
+    if (!userId) {
+      devices = [];
+      renderList();
+      return;
+    }
+    try {
+      const res = await api.account.getDevices(userId);
+      devices = Array.isArray(res?.devices) ? res.devices : [];
+    } catch (err) {
+      devices = [];
+      toast.error(err.message || '读取登录设备失败');
+    }
+    renderList();
+  };
+
+  revokeAllBtn = el('button', {
+    class: 'settings-device-all-btn',
+    type: 'button',
+    onClick: async () => {
+      const others = devices.filter((d) => !d.isCurrent).length;
+      if (!others) return;
+      const secondaryPassword = await requireSecondaryPassword({
+        reason: `下线除当前设备外的 ${others} 台设备`,
+      });
+      if (!secondaryPassword) return;
+      try {
+        const res = await api.account.revokeOtherDevices(userId, secondaryPassword);
+        devices = res?.devices || devices.filter((d) => d.isCurrent);
+        renderList();
+        toast.success(res?.message || '已下线其他设备');
+      } catch (err) {
+        toast.error(err.message || '操作失败');
+      }
+    },
+  }, '下线其他设备');
+
+  load();
+
+  const host = el('div', { class: 'settings-devices' }, [
+    el('p', { class: 'settings-hint' }, '这里列出最近登录过该账号的设备；下线或移除设备需要验证二级密码，移除后该设备需重新登录。'),
+    listHost,
+    el('div', { class: 'settings-actions' }, [
+      revokeAllBtn,
+      el('button', {
+        class: 'settings-reset-btn',
+        type: 'button',
+        onClick: () => load(),
+      }, '刷新列表'),
+    ]),
+  ]);
+
+  return section('📱 登录设备', null, [host]);
 }
 
 /**
@@ -825,18 +958,20 @@ export function renderSettings(container) {
       id: 'account',
       icon: '👤',
       label: '账号',
-      keywords: '账号 头像 昵称 等级 密码 安全 管理员 隐私 签名 战绩 成就 注册 登录 退出 资料',
+      keywords: '账号 头像 昵称 等级 密码 安全 管理员 隐私 签名 战绩 成就 注册 登录 退出 资料 登录设备 设备管理 下线',
       build: () => [
         buildAccountOverviewSection(),
         section('🔐 安全', '账号密码与管理员权限。', [
           el('div', { class: 'settings-links' }, [
             linkButton('🔑', '修改 / 设置密码', () => { openPasswordModal(); }),
+            linkButton('🔐', '设置 / 修改二级密码', () => { openSecondaryPasswordModal(); }),
             // 仅非管理员显示：凭升级密钥自助提权
             isAdminAccount()
               ? null
               : linkButton('👑', '升级为管理员', openAdminUpgradeModal),
           ]),
         ]),
+        buildDeviceSection(),
         buildPrivacySection(),
         section('🚪 会话', '退出当前账号。', [
           el('div', { class: 'settings-links' }, [
@@ -930,8 +1065,9 @@ export function renderSettings(container) {
             }),
           ]),
         ]),
-        section('🕰️ 引导与客户端', '重新体验新手指引或切换回旧版界面。', [
+        section('🕰️ 引导与客户端', '打开教程中心重看任意引导，或切换回旧版界面。', [
           el('div', { class: 'settings-links' }, [
+            linkButton('🎓', '打开教程中心', () => { go('tutorial'); }),
             linkButton('🧭', '重放新手指引', () => {
               resetOnboarding();
               resetAllTours();
@@ -1024,6 +1160,7 @@ export function renderSettings(container) {
       const changed = countCategoryChanges(cat.id);
       nav.appendChild(el('button', {
         class: 'settings-nav-item' + (cat.id === current.id ? ' active' : ''),
+        'data-settings-cat': cat.id,
         onClick: () => {
           activeTab = cat.id;
           persistTab(cat.id);
@@ -1050,6 +1187,7 @@ export function renderSettings(container) {
   render();
   container.innerHTML = '';
   container.appendChild(el('div', { class: 'settings-page' }, [searchWrap, body]));
+  startSettingsTour();
   return () => {
     // 离开设置页时同样要解绑快捷键采集与提权结果监听
     if (editorCleanup) { editorCleanup(); editorCleanup = null; }

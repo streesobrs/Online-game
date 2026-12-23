@@ -230,10 +230,10 @@ class ChatManager {
       this.operationLogger.getChat(user.accountId, user.nickname || '', 'global', this.sanitizeMessage(message));
     }
 
-    // 更新聊天消息统计
-    this.updateChatMessageCount(user.accountId);
+    // 更新聊天消息统计（返回 Promise，调用方可等待落库后再检查成就，避免延迟一条）
+    const statsPromise = this.updateChatMessageCount(user.accountId);
 
-    return { success: true };
+    return { success: true, statsPromise };
   }
 
   // 更新用户聊天消息统计
@@ -375,10 +375,10 @@ class ChatManager {
       this.operationLogger.getChat(user.accountId, user.nickname || '', 'game', this.sanitizeMessage(message), { gameId: targetGame.gameId });
     }
 
-    // 更新聊天消息统计
-    this.updateChatMessageCount(user.accountId);
+    // 更新聊天消息统计（同全局聊天，返回 Promise 供调用方等待）
+    const statsPromise = this.updateChatMessageCount(user.accountId);
 
-    return { success: true };
+    return { success: true, statsPromise };
   }
 
   // 处理私聊

@@ -8,6 +8,7 @@ import { mdToHtml } from '../../utils/md.js';
 import { api } from '../../core/api.js';
 import { eventBus } from '../../core/eventBus.js';
 import { go } from '../../core/router.js';
+import { startAnnouncementsTour } from '../../components/onboarding.js';
 
 const TYPE_CONFIG = {
   notice: { label: '公告', icon: '📢', cls: 'type-notice' },
@@ -70,6 +71,7 @@ export function renderAnnouncements(container = viewRoot()) {
 
   container.innerHTML = '';
   container.append(pageEl);
+  startAnnouncementsTour();
 
   function renderTabs() {
     tabsEl.innerHTML = '';

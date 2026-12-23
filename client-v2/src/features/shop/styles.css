@@ -138,6 +138,13 @@
 
 /* 名称区：左侧名称固定两行高度，右侧「折扣 + 稀有度」固定在右上角，
    避免名称长短不同时标签跟着换行跑位、卡片高度参差 */
+.shop-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
 .shop-card-name {
   font-size: 15px;
   font-weight: 600;

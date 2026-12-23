@@ -25,6 +25,7 @@ import { saveRun, loadRun, clearRun } from './save.js';
 import { applyTalents, getMeta, grantRunPoints } from './meta.js';
 import { recordRun } from './stats.js';
 import { syncOnEnter, scheduleUpload, flushUpload, cancelScheduledUpload } from './server-save.js';
+import { startSurvivorsTour } from '../../components/onboarding.js';
 import { applyElementHit, applyElementAoe, applyShatter, ELEMENT_DURATION, ICE_SLOW_FACTOR } from './elements.js';
 import { BOSS_INTERVAL } from './monsters/boss.js';
 import { SHIELD_HIT_CD } from './buffs/shield.js';
@@ -341,6 +342,7 @@ export function renderSurvivors(container = viewRoot()) {
   fsBtn.addEventListener('click', () => fsCtrl.toggle());
 
   container.replaceChildren(wrap);
+  startSurvivorsTour();
   renderer.resizeCanvas();
   window.addEventListener('resize', renderer.resizeCanvas);
 

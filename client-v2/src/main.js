@@ -13,7 +13,7 @@ import { api } from './core/api.js';
 import { socket } from './core/socket.js';
 import * as auth from './core/auth.js';
 import { initSystemEvents } from './core/system.js';
-import { initRouter, registerRoute, go, isActive, setRouteGuard } from './core/router.js';
+import { initRouter, registerRoute, go, isActive, setRouteGuard, getRouteSeq, setViewCleanup } from './core/router.js';
 import { initShortcuts } from './utils/shortcut.js';
 import * as shortcutManager from './core/shortcuts.js';
 import { NAV_ITEMS, GAMES, FEATURES, findItem } from './data/navItems.js';
@@ -83,8 +83,18 @@ const ROUTE_CSS = {
   doudizhu: ['./src/games/doudizhu/styles.css'],
   codex: ['./src/games/match3/styles.css'],
   leaderboard: ['./src/features/leaderboard/styles.css'],
-  spectate: ['./src/features/spectate/styles.css'],
-  puzzle: ['./src/features/puzzle/styles.css'],
+  // 观战与每日一题都会用 board.js 渲染棋盘，需加载对应棋种样式
+  spectate: [
+    './src/features/spectate/styles.css',
+    './src/games/gobang/styles.css',
+    './src/games/go/styles.css',
+    './src/games/chinese-chess/styles.css',
+  ],
+  puzzle: [
+    './src/features/puzzle/styles.css',
+    './src/games/gobang/styles.css',
+    './src/games/chinese-chess/styles.css',
+  ],
   feedback: ['./src/features/feedback/styles.css'],
   announcements: ['./src/features/announcements/styles.css'],
   profile: [
@@ -100,8 +110,10 @@ const ROUTE_CSS = {
   wardrobe: ['./src/styles/shop-shared.css', './src/features/wardrobe/styles.css'],
   lottery: ['./src/styles/shop-shared.css', './src/features/lottery/styles.css'],
   settings: ['./src/features/settings/styles.css'],
+  tutorial: ['./src/features/tutorial/styles.css'],
   admin: ['./src/features/admin/styles.css'],
-  player: ['./src/features/player/styles.css'],
+  // 他人主页复用个人资料页的 .profile-* 样式类，单独进入时需一并加载
+  player: ['./src/features/player/styles.css', './src/features/profile/styles.css'],
   login: ['./src/features/auth/styles.css'],
 };
 
@@ -111,10 +123,16 @@ const ROUTE_CSS = {
  */
 function lazyView(path, exportName, css = []) {
   return async () => {
+    const seq = getRouteSeq();
     try {
       const [mod] = await Promise.all([import(path), loadCssList(css)]);
+      // 加载期间已切换到其他路由：放弃渲染过期视图
+      if (seq !== getRouteSeq()) return;
       const render = mod[exportName];
-      if (typeof render === 'function') render(viewRoot());
+      if (typeof render === 'function') {
+        const cleanup = render(viewRoot());
+        if (typeof cleanup === 'function') setViewCleanup(cleanup);
+      }
     } catch (err) {
       console.error('[v2] 视图懒加载失败:', path, err);
     }
@@ -139,12 +157,15 @@ function redirectShopInitView() {
 /** 新版商城入口（含独立页面跳转映射） */
 async function renderShopNext() {
   if (redirectShopInitView()) return;
+  const seq = getRouteSeq();
   try {
     const [, mod] = await Promise.all([
       loadCssList(ROUTE_CSS.shopNext),
       import('./features/shop-next/index.js'),
     ]);
-    mod.renderShopNext(viewRoot());
+    if (seq !== getRouteSeq()) return;
+    const cleanup = mod.renderShopNext(viewRoot());
+    if (typeof cleanup === 'function') setViewCleanup(cleanup);
   } catch (err) {
     console.error('[v2] 新版商城加载失败:', err);
   }
@@ -156,10 +177,14 @@ async function renderShopEntry() {
     await renderShopNext();
     return;
   }
+  const seq = getRouteSeq();
   await loadCssList(ROUTE_CSS.shopLegacy);
+  if (seq !== getRouteSeq()) return;
   try {
     const mod = await import('./features/shop/index.js');
-    mod.renderShop(viewRoot());
+    if (seq !== getRouteSeq()) return;
+    const cleanup = mod.renderShop(viewRoot());
+    if (typeof cleanup === 'function') setViewCleanup(cleanup);
   } catch (err) {
     console.error('[v2] 旧版商城加载失败:', err);
   }
@@ -199,6 +224,7 @@ registerRoute('inventory', () => lazyView('./features/inventory/index.js', 'rend
 registerRoute('wardrobe', () => lazyView('./features/wardrobe/index.js', 'renderWardrobe', ROUTE_CSS.wardrobe)());
 registerRoute('lottery', () => lazyView('./features/lottery/index.js', 'renderLottery', ROUTE_CSS.lottery)());
 registerRoute('settings', lazyView('./features/settings/index.js', 'renderSettings', ROUTE_CSS.settings));
+registerRoute('tutorial', lazyView('./features/tutorial/index.js', 'renderTutorial', ROUTE_CSS.tutorial));
 registerRoute('admin', lazyView('./features/admin/index.js', 'renderAdmin', ROUTE_CSS.admin));
 registerRoute('player', lazyView('./features/player/index.js', 'renderPlayerProfile', ROUTE_CSS.player));
 registerRoute('login', lazyView('./features/auth/login-page.js', 'renderLoginPage', ROUTE_CSS.login));

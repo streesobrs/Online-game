@@ -10,6 +10,7 @@ import { modal } from '../../components/modal.js';
 import { applyGlobalAppearance } from '../../utils/cosmetics.js';
 import { eventBus } from '../../core/eventBus.js';
 import { isTestMode } from '../../utils/features.js';
+import { startLotteryTour } from '../../components/onboarding.js';
 import {
   currentUserId, rarityLabel, rarityColor, RARITY_ORDER,
 } from '../../utils/shopCatalog.js';
@@ -80,6 +81,7 @@ export function renderLottery(container) {
     renderHeader();
     renderAssets();
     renderBody();
+    startLotteryTour();
   }
 
   async function refreshCosmetics() {

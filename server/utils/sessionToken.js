@@ -80,21 +80,23 @@ function signPayload(payload) {
 /**
  * 签发会话 Token
  * @param {string} accountId 账号 ID
+ * @param {string} [deviceId] 登录设备 ID（绑定设备管理，旧版可省略）
  * @returns {string} v2.<base64url(payload)>.<hmac>
  */
-function signSessionToken(accountId) {
+function signSessionToken(accountId, deviceId = '') {
   if (!accountId) throw new Error('账号ID不能为空');
-  const payload = `${accountId}|${Date.now()}|${crypto.randomBytes(8).toString('hex')}`;
+  const safeDevice = typeof deviceId === 'string' && /^[A-Za-z0-9_-]{4,64}$/.test(deviceId) ? deviceId : '';
+  const payload = `${accountId}|${Date.now()}|${crypto.randomBytes(8).toString('hex')}|${safeDevice}`;
   const body = Buffer.from(payload, 'utf8').toString('base64url');
   return `${TOKEN_PREFIX}.${body}.${signPayload(body)}`;
 }
 
 /**
- * 校验会话 Token
+ * 校验会话 Token 并返回详细信息
  * @param {string} token
- * @returns {string|null} 校验通过时返回 accountId，否则返回 null
+ * @returns {{ accountId: string, issuedAt: number, deviceId: string }|null}
  */
-function verifySessionToken(token) {
+function parseSessionToken(token) {
   try {
     if (typeof token !== 'string' || !token || token.length > TOKEN_MAX_LENGTH) return null;
 
@@ -111,7 +113,7 @@ function verifySessionToken(token) {
     if (!crypto.timingSafeEqual(actualBuf, expectedBuf)) return null;
 
     const payload = Buffer.from(body, 'base64url').toString('utf8');
-    const [accountId, timestamp] = payload.split('|');
+    const [accountId, timestamp, , deviceId = ''] = payload.split('|');
     if (!accountId || !/^[A-Za-z0-9_-]{4,64}$/.test(accountId)) return null;
 
     const issuedAt = Number(timestamp);
@@ -121,15 +123,26 @@ function verifySessionToken(token) {
     if (age < -CLOCK_SKEW_MS) return null;
     if (age > config.security.sessionTokenExpiry) return null;
 
-    return accountId;
+    return { accountId, issuedAt, deviceId };
   } catch (err) {
     logger.warn('校验会话Token失败', { error: err.message });
     return null;
   }
 }
 
+/**
+ * 校验会话 Token
+ * @param {string} token
+ * @returns {string|null} 校验通过时返回 accountId，否则返回 null
+ */
+function verifySessionToken(token) {
+  const parsed = parseSessionToken(token);
+  return parsed ? parsed.accountId : null;
+}
+
 module.exports = {
   signSessionToken,
+  parseSessionToken,
   verifySessionToken,
   // 仅用于测试：清空内存中的密钥缓存
   _resetSecretCache: () => { cachedSecret = null; }
