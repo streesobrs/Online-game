@@ -1693,7 +1693,16 @@ export function renderShop(container) {
   container.innerHTML = '';
   container.append(el('div', { class: 'shop-container panel' }, [
     el('h2', { class: 'panel-title' }, '🛒 商城'),
-    el('div', { class: 'shop-header' }, [balanceEl, vipEl]),
+    el('div', { class: 'shop-header' }, [
+      balanceEl,
+      vipEl,
+      el('a', {
+        class: 'btn',
+        href: '#/shop-next',
+        style: 'margin-left:auto;text-decoration:none;',
+        title: '切换到新版商城（测试）',
+      }, '🆕 新版商城'),
+    ]),
     viewTabsEl,
     tabsEl,
     gridEl,

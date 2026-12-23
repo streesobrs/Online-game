@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const dataStore = require('../utils/dataStore');
 
 const RARITIES = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
 const RARITY_RANK = { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5 };
@@ -247,6 +248,7 @@ class LotteryManager {
 
     return {
       success: true,
+      enabled: this.config?.enabled === true,
       cost: this.config.cost,
       pity: { ...this.config.pity, current: l.pityEpic },
       categoryWeights: {
@@ -272,7 +274,23 @@ class LotteryManager {
     };
   }
 
+  /** 抽奖是否正式开放（服务端配置开关） */
+  isEnabled() {
+    this.checkUpdate();
+    return this.config?.enabled === true;
+  }
+
+  /** 账号级锁：抽奖 / 兑换抽奖券 / 碎片兑换串行执行，避免并发超扣或重复发放 */
   async draw(userId, count, accountManager) {
+    const release = await dataStore.acquireLock(`lottery:${userId}`);
+    try {
+      return await this._drawLocked(userId, count, accountManager);
+    } finally {
+      release();
+    }
+  }
+
+  async _drawLocked(userId, count, accountManager) {
     this.checkUpdate();
     const n = Number(count);
     if (n !== 1 && n !== 10) return { success: false, message: '抽奖次数只能是 1 或 10' };
@@ -464,6 +482,15 @@ class LotteryManager {
 
   /** 星钻兑换抽奖券（1 张 / 10 张）；抽奖本身只消耗票券 */
   async buyTickets(userId, count, accountManager) {
+    const release = await dataStore.acquireLock(`lottery:${userId}`);
+    try {
+      return await this._buyTicketsLocked(userId, count, accountManager);
+    } finally {
+      release();
+    }
+  }
+
+  async _buyTicketsLocked(userId, count, accountManager) {
     this.checkUpdate();
     const n = Number(count);
     if (n !== 1 && n !== 10) return { success: false, message: '兑换数量只能是 1 或 10' };
@@ -494,6 +521,15 @@ class LotteryManager {
   }
 
   async exchange(userId, cosmeticId, accountManager) {
+    const release = await dataStore.acquireLock(`lottery:${userId}`);
+    try {
+      return await this._exchangeLocked(userId, cosmeticId, accountManager);
+    } finally {
+      release();
+    }
+  }
+
+  async _exchangeLocked(userId, cosmeticId, accountManager) {
     this.checkUpdate();
     const item = this.getPool().find((p) => p.id === cosmeticId);
     if (!item) return { success: false, message: '该外观不在兑换范围内' };

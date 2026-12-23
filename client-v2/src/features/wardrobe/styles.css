@@ -1,0 +1,102 @@
+/* 我的装扮（#/wardrobe）专属样式 */
+
+.shop-next-wardrobe-preview {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.shop-next-wardrobe-preview-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.shop-next-wardrobe-preview-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.shop-next-wardrobe-section { margin-bottom: 14px; }
+
+.shop-next-wardrobe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+}
+
+.shop-next-wardrobe-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: var(--shop-surface);
+  border: 1px solid var(--shop-border);
+  border-top: 3px solid var(--shop-rarity-common);
+  text-align: center;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.shop-next-wardrobe-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.1); }
+body.no-anim .shop-next-wardrobe-card:hover,
+body[data-anim="off"] .shop-next-wardrobe-card:hover { transform: none; }
+.shop-next-wardrobe-card.equipped {
+  border-color: var(--shop-accent);
+  box-shadow: 0 0 0 2px var(--shop-accent-soft);
+}
+.shop-next-wardrobe-card.locked { opacity: 0.72; }
+.shop-next-wardrobe-card.upload {
+  border-style: dashed;
+  border-top-style: dashed;
+  cursor: pointer;
+}
+.shop-next-wardrobe-card-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  background: var(--shop-surface-alt);
+  border: 1px solid var(--shop-border);
+  overflow: hidden;
+  flex: 0 0 52px;
+}
+.shop-next-wardrobe-custom-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.shop-next-wardrobe-card-name {
+  font-size: 13px;
+  font-weight: 700;
+  word-break: break-word;
+}
+.shop-next-wardrobe-card-rarity {
+  font-size: 11px;
+  font-weight: 600;
+}
+.shop-next-wardrobe-card-desc {
+  font-size: 11px;
+  color: var(--shop-text-muted);
+  line-height: 1.4;
+  min-height: 15px;
+  word-break: break-word;
+}
+.shop-next-wardrobe-custom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+@media (max-width: 768px) {
+  .shop-next-wardrobe-grid { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
+  .shop-next-wardrobe-card-icon { width: 44px; height: 44px; flex-basis: 44px; font-size: 22px; }
+}

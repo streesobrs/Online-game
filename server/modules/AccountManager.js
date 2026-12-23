@@ -3714,8 +3714,8 @@ class AccountManager {
     }
   }
 
-  // 使用星钻（预留接口）
-  async useCurrency(accountId, amount, reason) {
+  // 使用星钻（meta 可选：写入交易记录，如 itemId / dealKey）
+  async useCurrency(accountId, amount, reason, meta = null) {
     try {
       if (amount <= 0) return { success: false, message: '数量必须大于0' };
 
@@ -3736,6 +3736,7 @@ class AccountManager {
       // 添加交易记录到独立集合
       const transactionRecords = await this.getTransactionRecords(accountId);
       transactionRecords.transactions.push({
+        ...(meta && typeof meta === 'object' ? meta : {}),
         id: Date.now().toString(36) + Math.random().toString(36).substr(2, config.security.randomIdSuffixLength),
         type: 'spend',
         amount,
@@ -5250,6 +5251,75 @@ class AccountManager {
   }
 
   /**
+   * 背包视图（新版独立背包页）：补全名称 / 图标 / 分类 / 下架 / 可用性 + 生效中 buff
+   * 不改存储结构，读取现有 invStore 与账号 activeBuffs
+   */
+  async getInventoryView(userId, shopManager = null) {
+    const invStore = await this._getInventoryStore(userId);
+    const account = await this._getAccount(userId);
+    const rawItems = invStore.items || {};
+    const entries = [];
+    let totalCount = 0;
+
+    for (const [id, val] of Object.entries(rawItems)) {
+      const count = Array.isArray(val) ? val.length : (Number(val) || 0);
+      if (count <= 0) continue;
+      const cfg = shopManager ? shopManager.findItem(id) : null;
+      const category = cfg?.category || 'unknown';
+      const isPack = category === 'pack';
+      const isPermanent = category === 'slot' || cfg?.type === 'permanent';
+      const entry = {
+        id,
+        name: cfg?.name || id,
+        description: cfg?.description || '',
+        icon: cfg?.icon || (isPack ? '🎁' : '📦'),
+        rarity: cfg?.rarity || 'common',
+        category,
+        type: cfg?.type || (isPack ? 'bundle' : 'item'),
+        usable: cfg ? cfg.usable !== false : false,
+        enabled: cfg ? cfg.enabled !== false : false,
+        delisted: cfg ? cfg.enabled === false : true,
+        count,
+        group: isPack ? 'pack' : (isPermanent ? 'permanent' : 'consumable'),
+        tags: Array.isArray(cfg?.tags) ? cfg.tags : [],
+        slots: cfg?.slots || 0,
+        effect: cfg?.effect || null,
+        meta: Array.isArray(val)
+          ? { lockedExp: val[0]?.lockedExp || 0, purchasedLevel: val[0]?.purchasedLevel || null }
+          : null,
+      };
+      entries.push(entry);
+      totalCount += count;
+    }
+
+    const buffs = [];
+    const activeBuffs = account?.activeBuffs || {};
+    const now = Date.now();
+    [
+      { key: 'doubleExp', id: 'doubleExp', name: '双倍经验', icon: '✨' },
+      { key: 'tripleExp', id: 'tripleExp', name: '三倍经验', icon: '🌟' },
+      { key: 'luckBoost', id: 'luckBoost', name: '幸运符', icon: '🍀' },
+    ].forEach(b => {
+      const expiresAt = Number(activeBuffs[b.key]) || 0;
+      if (expiresAt > now) {
+        buffs.push({ id: b.id, name: b.name, icon: b.icon, expiresAt, remainingMs: expiresAt - now });
+      }
+    });
+
+    const counts = {};
+    entries.forEach(e => { counts[e.id] = e.count; });
+    return {
+      success: true,
+      items: entries,
+      buffs,
+      counts,
+      totalCount,
+      undoCount: invStore.undoCount || 0,
+      hintCount: invStore.hintCount || 0,
+    };
+  }
+
+  /**
    * 根据等级取动态价格系数（不同等级区间用不同系数）
    */
   getPriceRatio(level) {
@@ -5354,9 +5424,18 @@ class AccountManager {
   }
 
   /**
-   * 使用道具
+   * 使用道具（账号级锁：避免与购买 / 开包并发导致重复扣除或重复发放）
    */
   async useItem(userId, itemId, count = 1, shopManager = null) {
+    const release = await dataStore.acquireLock(`shop:${userId}`);
+    try {
+      return await this._useItemLocked(userId, itemId, count, shopManager);
+    } finally {
+      release();
+    }
+  }
+
+  async _useItemLocked(userId, itemId, count = 1, shopManager = null) {
     const invStore = await this._getInventoryStore(userId);
     const itemCount = this._getItemCount(invStore, itemId);
     if (itemCount < count) {

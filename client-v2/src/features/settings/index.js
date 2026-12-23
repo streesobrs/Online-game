@@ -29,6 +29,7 @@ import { SHORTCUT_DEFS } from '../../data/shortcutDefs.js';
 import { isCustomized } from '../../core/shortcuts.js';
 import { getDrawerItems, getDrawerFixedItems } from '../../data/navItems.js';
 import { isTestMode, setTestMode } from '../../utils/features.js';
+import { getShopUi, setShopUi } from '../../utils/shopUi.js';
 import { getNavPrefs, setNavPrefs } from '../../layouts/mode.js';
 import { store } from '../../core/store.js';
 import { eventBus } from '../../core/eventBus.js';
@@ -918,6 +919,15 @@ export function renderSettings(container) {
                 toast.success(v ? '测试功能已开启' : '测试功能已关闭');
               },
             }),
+            switchRow({
+              name: '新版商城（测试）',
+              hint: '开启后 #/shop 默认进入新版商业街；关闭则回到旧版商城（也可用 #/shop-next / #/shop-legacy 强制切换）',
+              checked: getShopUi() === 'new',
+              onChange: (v) => {
+                setShopUi(v ? 'new' : 'old');
+                toast.success(v ? '已切换到新版商城' : '已切换回旧版商城');
+              },
+            }),
           ]),
         ]),
         section('🕰️ 引导与客户端', '重新体验新手指引或切换回旧版界面。', [
@@ -943,6 +953,7 @@ export function renderSettings(container) {
                   setNavPrefs({ topbar: true, account: 'drawer' });
                   resetUiPrefs();
                   setTestMode(false);
+                  setShopUi('old');
                   sfx.setEnabled(getUiPrefs().sfxEnabled);
                   render();
                   toast.success('已恢复全部默认设置');
@@ -952,6 +963,7 @@ export function renderSettings(container) {
           ]),
           resetCategoryButton(() => {
             setTestMode(false);
+            setShopUi('old');
             render();
             toast.success('已恢复高级默认设置');
           }),

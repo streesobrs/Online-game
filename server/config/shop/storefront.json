@@ -1,0 +1,66 @@
+{
+  "version": "1.0.0",
+  "banners": [
+    {
+      "id": "banner_vip",
+      "title": "会员阁",
+      "subtitle": "每日礼包 + 全场折扣 + 专属外观",
+      "icon": "👑",
+      "tone": "gold",
+      "action": { "type": "section", "target": "vip" },
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "id": "banner_flash",
+      "title": "限时特惠",
+      "subtitle": "精选外观折扣中，手慢无",
+      "icon": "⏰",
+      "tone": "pink",
+      "action": { "type": "section", "target": "flash" },
+      "enabled": true,
+      "order": 2
+    },
+    {
+      "id": "banner_cosmetics",
+      "title": "衣装阁焕新",
+      "subtitle": "头像 / 头像框 / 皮肤 / 背景一站配齐",
+      "icon": "🎨",
+      "tone": "blue",
+      "action": { "type": "section", "target": "cosmetics" },
+      "enabled": true,
+      "order": 3
+    }
+  ],
+  "entries": [
+    { "id": "items", "name": "道具铺", "icon": "🧩", "desc": "对局道具与增益", "section": "items", "order": 1, "enabled": true },
+    { "id": "cosmetics", "name": "衣装阁", "icon": "🎨", "desc": "头像 / 头像框 / 皮肤 / 背景", "section": "cosmetics", "order": 2, "enabled": true },
+    { "id": "packs", "name": "礼包铺", "icon": "🎁", "desc": "超值组合礼包", "section": "packs", "order": 3, "enabled": true },
+    { "id": "vip", "name": "会员阁", "icon": "👑", "desc": "会员特权与限定", "section": "vip", "order": 4, "enabled": true },
+    { "id": "lottery", "name": "抽奖屋", "icon": "🎰", "desc": "星钻抽外观", "section": "lottery", "order": 5, "enabled": true },
+    { "id": "flash", "name": "限时特惠", "icon": "⏰", "desc": "限时折扣", "section": "flash", "order": 6, "enabled": true }
+  ],
+  "featured": {
+    "title": "今日精选",
+    "items": ["skin_ocean", "pack_premium", "vip_month", "item_hint"]
+  },
+  "dailyDeals": {
+    "enabled": true,
+    "count": 3,
+    "discounts": [10, 20, 30],
+    "limitPerUser": 1,
+    "pool": ["item_hint", "item_double_exp", "pack_growth", "frame_gold", "skin_sunset", "bg_sakura", "avatar_lion"]
+  },
+  "flashSales": [
+    {
+      "id": "fs_winter",
+      "title": "冬日特惠",
+      "startAt": "2026-12-20T00:00:00+08:00",
+      "endAt": "2027-01-05T23:59:59+08:00",
+      "discountPercent": 20,
+      "limitPerUser": 1,
+      "items": ["skin_cyber", "frame_rainbow"],
+      "enabled": true
+    }
+  ]
+}

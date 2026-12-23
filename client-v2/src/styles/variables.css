@@ -299,4 +299,26 @@ body {
     --accent-green: var(--theme-stat-win-color, #48bb78);
     --accent-red: var(--theme-stat-lose-color, #e53e3e);
     --accent-blue: var(--theme-btn-primary-bg, #3498db);
+
+    /* ===== 新版商城 / 背包 / 装扮 / 抽奖（--shop-* 跟随主题与皮肤） ===== */
+    --shop-accent: var(--theme-primary, #6366f1);
+    --shop-accent-strong: var(--theme-btn-primary-bg-hover, #4f46e5);
+    --shop-accent-soft: color-mix(in srgb, var(--shop-accent) 14%, transparent);
+    --shop-surface: var(--surface, #ffffff);
+    --shop-surface-alt: var(--surface-alt, #f7fafc);
+    --shop-border: var(--border-color, #e2e8f0);
+    --shop-text: var(--text, #2d3748);
+    --shop-text-muted: var(--text-muted, #718096);
+    --shop-price: #d69e2e;
+    --shop-price-original: var(--text-muted, #a0aec0);
+    --shop-success: #38a169;
+    --shop-danger: #e53e3e;
+
+    /* 稀有度语义色：固定，不随主题变；暗色下用浅色文字保证对比度 */
+    --shop-rarity-common: #718096;
+    --shop-rarity-uncommon: #38a169;
+    --shop-rarity-rare: #3182ce;
+    --shop-rarity-epic: #805ad5;
+    --shop-rarity-legendary: #d69e2e;
+    --shop-rarity-legendary-glow: rgba(214, 158, 46, 0.35);
 }

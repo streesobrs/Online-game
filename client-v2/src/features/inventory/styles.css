@@ -1,0 +1,21 @@
+/* 背包（#/inventory）专属样式；共享组件样式见 styles/shop-shared.css */
+
+.shop-next-inv-buffs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.shop-next-inv-buff {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--shop-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--shop-accent) 35%, transparent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.shop-next-inv .shop-next-chips { margin-bottom: 12px; }
+.shop-next-inv .shop-next-grid { margin-top: 2px; }

@@ -116,6 +116,16 @@ export const api = {
     exchangeLottery: (userId, cosmeticId) => api.post('/api/shop/lottery/exchange', { userId, cosmeticId }),
     /** 抽奖记录 */
     getLotteryRecords: (userId) => api.get(`/api/shop/lottery/records?userId=${encodeURIComponent(userId || '')}`),
+
+    // ===== 新版商城接口（旧接口全部保留，v1 与旧版商城不受影响）=====
+    /** 商业街首页聚合（钱包 / VIP / Banner / 店铺入口 / 今日精选 / 限时特惠 / 每日特惠） */
+    getStorefront: (userId) => api.get(`/api/shop/storefront?userId=${encodeURIComponent(userId || '')}`),
+    /** 分区商品目录 @param {'items'|'cosmetics'|'packs'|'vip'} section */
+    getCatalog: (userId, section) => api.get(`/api/shop/catalog?userId=${encodeURIComponent(userId || '')}&section=${encodeURIComponent(section || '')}`),
+    /** 商品详情 */
+    getItemDetail: (userId, itemId) => api.get(`/api/shop/item/${encodeURIComponent(itemId)}?userId=${encodeURIComponent(userId || '')}`),
+    /** 背包视图（含名称 / 图标 / 下架 / 可用 / 生效中 buff） */
+    getInventoryView: (userId) => api.get(`/api/inventory?userId=${encodeURIComponent(userId || '')}`),
   },
 
   leaderboard: {

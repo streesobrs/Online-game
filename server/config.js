@@ -672,7 +672,10 @@ module.exports = {
     discountDenominator: 100,                       // 折扣计算分母（百分比换算）
     userGrayMod: 100,                               // 用户灰度哈希取模值（百分比分流）
     defaultHotUpdateInterval: 30000,                // 默认热更新检查间隔（毫秒）
-    maxPurchaseQuantity: 999                        // 单次购买最大数量限制
+    maxPurchaseQuantity: 999,                       // 单次购买最大数量限制
+    maxDiscountPercent: 50,                         // 单件商品最大折扣百分比（兜底保护）
+    dailyDealTimeZone: 'Asia/Shanghai',             // 每日特惠刷新时区
+    storefrontHotUpdate: true                       // 运营货架配置热更新
   },
 
   // ========== 头像配置 ==========

@@ -548,6 +548,70 @@ app.post('/api/shop/buy', authenticateUser, requireSelf(req => req.body.userId),
   }
 });
 
+// 商业街首页聚合数据（新版商城）
+app.get('/api/shop/storefront', authenticateUser, requireSelf(req => req.query.userId), async (req, res) => {
+  try {
+    const { userId } = req.query;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: '参数错误' });
+    }
+    const result = await shopManager.getStorefront(userId, accountManager);
+    res.json(result);
+  } catch (err) {
+    logger.error('获取商业街数据失败', { error: err.message });
+    res.status(500).json({ success: false, message: '获取失败' });
+  }
+});
+
+// 分区商品目录（新版商城）
+app.get('/api/shop/catalog', authenticateUser, requireSelf(req => req.query.userId), async (req, res) => {
+  try {
+    const { userId, section } = req.query;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: '参数错误' });
+    }
+    const result = await shopManager.getCatalog(section, userId, accountManager);
+    res.json(result);
+  } catch (err) {
+    logger.error('获取商品目录失败', { error: err.message });
+    res.status(500).json({ success: false, message: '获取失败' });
+  }
+});
+
+// 商品详情（新版商城）
+app.get('/api/shop/item/:itemId', authenticateUser, requireSelf(req => req.query.userId), async (req, res) => {
+  try {
+    const { userId } = req.query;
+    const { itemId } = req.params;
+    if (!userId || !itemId) {
+      return res.status(400).json({ success: false, message: '参数错误' });
+    }
+    const result = await shopManager.getItemDetail(itemId, userId, accountManager);
+    if (!result.success) {
+      return res.status(404).json(result);
+    }
+    res.json(result);
+  } catch (err) {
+    logger.error('获取商品详情失败', { error: err.message });
+    res.status(500).json({ success: false, message: '获取失败' });
+  }
+});
+
+// 背包视图（新版独立背包页）
+app.get('/api/inventory', authenticateUser, requireSelf(req => req.query.userId), async (req, res) => {
+  try {
+    const { userId } = req.query;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: '参数错误' });
+    }
+    const result = await accountManager.getInventoryView(userId, shopManager);
+    res.json(result);
+  } catch (err) {
+    logger.error('获取背包视图失败', { error: err.message });
+    res.status(500).json({ success: false, message: '获取失败' });
+  }
+});
+
 // 获取用户背包
 app.get('/api/shop/inventory', authenticateUser, requireSelf(req => req.query.userId), async (req, res) => {
   try {

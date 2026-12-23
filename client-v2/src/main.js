@@ -28,6 +28,7 @@ import { initAnnouncementPopup } from './features/announcements/popup.js';
 import { initUpdatePopup } from './features/announcements/update-popup.js';
 import { initQuickFeedback } from './core/quickFeedback.js';
 import { loadCssList } from './core/lazyCss.js';
+import { resolveShopUi } from './utils/shopUi.js';
 // 成就模块顶层注册了「成就解锁弹窗」的常驻监听：任何对局结算都可能触发，
 // 不能等打开个人中心的成就 Tab 才加载（否则弹窗永远不出现）
 import './features/achievements/index.js';
@@ -91,7 +92,13 @@ const ROUTE_CSS = {
     './src/features/themes/styles.css',
     './src/features/achievements/styles.css',
   ],
-  shop: ['./src/features/shop/styles.css'],
+  // 旧版商城的「我的装扮」复用了 profile 的 .profile-cosmetic-* 样式，单独进入时需一并加载
+  shop: ['./src/features/shop/styles.css', './src/features/profile/styles.css'],
+  shopLegacy: ['./src/features/shop/styles.css', './src/features/profile/styles.css'],
+  shopNext: ['./src/styles/shop-shared.css', './src/features/shop-next/styles.css'],
+  inventory: ['./src/styles/shop-shared.css', './src/features/inventory/styles.css'],
+  wardrobe: ['./src/styles/shop-shared.css', './src/features/wardrobe/styles.css'],
+  lottery: ['./src/styles/shop-shared.css', './src/features/lottery/styles.css'],
   settings: ['./src/features/settings/styles.css'],
   admin: ['./src/features/admin/styles.css'],
   player: ['./src/features/player/styles.css'],
@@ -112,6 +119,50 @@ function lazyView(path, exportName, css = []) {
       console.error('[v2] 视图懒加载失败:', path, err);
     }
   };
+}
+
+/**
+ * 旧入口兼容：资料页 / 设置页 / 大厅通过 store('shop.initView') 指定初始视图。
+ * 分发到新版时映射为独立路由；分发到旧版时仍由旧版自行读取。
+ */
+function redirectShopInitView() {
+  const initView = store.get('shop.initView');
+  if (!initView) return false;
+  store.set('shop.initView', null);
+  const map = { cosmetics: 'wardrobe', inventory: 'inventory', lottery: 'lottery' };
+  const target = map[initView];
+  if (!target) return false;
+  go(target);
+  return true;
+}
+
+/** 新版商城入口（含独立页面跳转映射） */
+async function renderShopNext() {
+  if (redirectShopInitView()) return;
+  try {
+    const [, mod] = await Promise.all([
+      loadCssList(ROUTE_CSS.shopNext),
+      import('./features/shop-next/index.js'),
+    ]);
+    mod.renderShopNext(viewRoot());
+  } catch (err) {
+    console.error('[v2] 新版商城加载失败:', err);
+  }
+}
+
+/** #/shop 分发：按 resolveShopUi() 渲染旧版或新版 */
+async function renderShopEntry() {
+  if (resolveShopUi() === 'next') {
+    await renderShopNext();
+    return;
+  }
+  await loadCssList(ROUTE_CSS.shopLegacy);
+  try {
+    const mod = await import('./features/shop/index.js');
+    mod.renderShop(viewRoot());
+  } catch (err) {
+    console.error('[v2] 旧版商城加载失败:', err);
+  }
 }
 
 // 3. 注册业务视图路由
@@ -140,7 +191,13 @@ registerRoute('puzzle', lazyView('./features/puzzle/index.js', 'renderPuzzle', R
 registerRoute('feedback', lazyView('./features/feedback/index.js', 'renderFeedback', ROUTE_CSS.feedback));
 registerRoute('announcements', lazyView('./features/announcements/index.js', 'renderAnnouncements', ROUTE_CSS.announcements));
 registerRoute('profile', lazyView('./features/profile/index.js', 'renderProfile', ROUTE_CSS.profile));
-registerRoute('shop', lazyView('./features/shop/index.js', 'renderShop', ROUTE_CSS.shop));
+// 商城新旧共存：旧版 features/shop 冻结保留，新版 features/shop-next 并行开发
+registerRoute('shop', renderShopEntry);
+registerRoute('shop-legacy', () => lazyView('./features/shop/index.js', 'renderShop', ROUTE_CSS.shopLegacy)());
+registerRoute('shop-next', renderShopNext);
+registerRoute('inventory', () => lazyView('./features/inventory/index.js', 'renderInventory', ROUTE_CSS.inventory)());
+registerRoute('wardrobe', () => lazyView('./features/wardrobe/index.js', 'renderWardrobe', ROUTE_CSS.wardrobe)());
+registerRoute('lottery', () => lazyView('./features/lottery/index.js', 'renderLottery', ROUTE_CSS.lottery)());
 registerRoute('settings', lazyView('./features/settings/index.js', 'renderSettings', ROUTE_CSS.settings));
 registerRoute('admin', lazyView('./features/admin/index.js', 'renderAdmin', ROUTE_CSS.admin));
 registerRoute('player', lazyView('./features/player/index.js', 'renderPlayerProfile', ROUTE_CSS.player));

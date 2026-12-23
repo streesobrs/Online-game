@@ -1,0 +1,152 @@
+/* 抽奖屋（#/lottery）专属样式；全部走 --shop-* token */
+
+.shop-next-lottery .shop-next-lottery-body { display: flex; flex-direction: column; gap: 12px; }
+.shop-next-lottery-tabs { margin-bottom: 2px; }
+.shop-next-lottery-tab-body { display: flex; flex-direction: column; gap: 12px; }
+
+.shop-next-lottery-panel { padding: 16px; }
+.shop-next-lottery-section-title { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+
+.shop-next-lottery-hero { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.shop-next-lottery-hero-icon { font-size: 38px; }
+.shop-next-lottery-hero-title { font-size: 18px; font-weight: 800; }
+.shop-next-lottery-hero-desc { font-size: 12px; color: var(--shop-text-muted); line-height: 1.5; }
+
+.shop-next-lottery-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+.shop-next-lottery-stat {
+  background: var(--shop-surface-alt);
+  border: 1px solid var(--shop-border);
+  border-radius: 12px;
+  padding: 10px;
+  text-align: center;
+}
+.shop-next-lottery-stat-label { font-size: 12px; color: var(--shop-text-muted); }
+.shop-next-lottery-stat-value { font-size: 18px; font-weight: 800; margin: 2px 0; }
+.shop-next-lottery-stat-hint { font-size: 11px; color: var(--shop-text-muted); }
+
+.shop-next-lottery-pity { margin-bottom: 12px; }
+.shop-next-lottery-pity-text { font-size: 12px; color: var(--shop-text-muted); margin-bottom: 4px; }
+.shop-next-lottery-pity-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--shop-surface-alt);
+  border: 1px solid var(--shop-border);
+  overflow: hidden;
+}
+.shop-next-lottery-pity-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--shop-accent), var(--shop-price));
+  transition: width 0.3s;
+}
+
+.shop-next-lottery-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.shop-next-lottery-draw-btn { flex-direction: column; padding: 12px 10px; gap: 2px; }
+.shop-next-lottery-draw-title { font-size: 15px; font-weight: 800; }
+.shop-next-lottery-draw-cost { font-size: 12px; opacity: 0.85; }
+
+.shop-next-lottery-ticket-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--shop-surface-alt);
+  border: 1px solid var(--shop-border);
+}
+.shop-next-lottery-ticket-title { font-size: 13px; font-weight: 700; }
+.shop-next-lottery-ticket-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.shop-next-lottery-prob-grid { display: flex; flex-direction: column; gap: 6px; }
+.shop-next-lottery-prob-row {
+  display: grid;
+  grid-template-columns: 110px 50px 1fr;
+  gap: 8px;
+  font-size: 13px;
+  align-items: center;
+}
+.shop-next-lottery-prob-rate { font-weight: 700; color: var(--shop-accent); }
+
+.shop-next-lottery-shard-tiers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+.shop-next-lottery-shard-tier {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--shop-accent-soft);
+  border: 1px solid var(--shop-border);
+}
+.shop-next-lottery-note { font-size: 12px; color: var(--shop-text-muted); line-height: 1.7; }
+
+/* 碎片兑换 */
+.shop-next-lottery-exchange-group { margin-bottom: 14px; }
+.shop-next-lottery-exchange-group-title { font-size: 13px; font-weight: 700; margin-bottom: 8px; }
+.shop-next-lottery-exchange-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+.shop-next-lottery-exchange-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: var(--shop-surface);
+  border: 1px solid var(--shop-border);
+  border-top: 3px solid var(--shop-rarity-common);
+  text-align: center;
+}
+.shop-next-lottery-exchange-card.owned { opacity: 0.8; }
+.shop-next-lottery-exchange-icon { font-size: 28px; }
+.shop-next-lottery-exchange-name { font-size: 13px; font-weight: 700; }
+
+/* 抽奖记录 */
+.shop-next-lottery-records { display: flex; flex-direction: column; gap: 8px; }
+.shop-next-lottery-record {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--shop-surface-alt);
+  border: 1px solid var(--shop-border);
+}
+.shop-next-lottery-record-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--shop-text-muted);
+  margin-bottom: 4px;
+}
+.shop-next-lottery-record-cost { font-weight: 700; color: var(--shop-price); }
+.shop-next-lottery-record-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop-next-lottery-record-item { font-size: 12px; font-weight: 600; }
+
+/* 抽奖结果弹窗 */
+.shop-next-lottery-result-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.shop-next-lottery-result-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  border: 2px solid var(--shop-border);
+  background: var(--shop-surface);
+  text-align: center;
+}
+.shop-next-lottery-result-card.duplicate { opacity: 0.78; }
+.shop-next-lottery-result-icon { font-size: 30px; }
+.shop-next-lottery-result-name { font-size: 13px; font-weight: 700; }
+.shop-next-lottery-result-tag { font-size: 11px; color: var(--shop-text-muted); }
+.shop-next-lottery-result-foot { font-size: 12px; color: var(--shop-text-muted); text-align: center; }
+
+@media (max-width: 768px) {
+  .shop-next-lottery-stats { gap: 6px; }
+  .shop-next-lottery-stat-value { font-size: 16px; }
+  .shop-next-lottery-prob-row { grid-template-columns: 96px 44px 1fr; font-size: 12px; }
+}
