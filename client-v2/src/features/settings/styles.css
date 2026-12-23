@@ -7,6 +7,46 @@
   padding: 16px 0 32px;
 }
 
+/* ---- 设置项搜索 ---- */
+.settings-search {
+  position: relative;
+  margin-bottom: 12px;
+}
+
+.settings-search::before {
+  content: '🔍';
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.settings-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px 10px 34px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 10px;
+  background: var(--theme-panel-bg, #fff);
+  color: var(--theme-text-color, #2d3748);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.settings-search-input:focus {
+  border-color: var(--theme-primary, #6366f1);
+}
+
+.settings-search-empty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--theme-tip-text-color, #718096);
+}
+
 /* 左分类导航 + 右内容：设置项再多也只换面板，不会把页面拉长 */
 .settings-layout {
   display: grid;
@@ -53,6 +93,26 @@
   text-align: center;
 }
 
+.settings-nav-label {
+  flex: 1;
+  text-align: left;
+}
+
+/* 分类已改动项数角标 */
+.settings-nav-badge {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--theme-primary, #6366f1);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
 /* 右列内容 */
 .settings-content {
   display: flex;
@@ -66,6 +126,164 @@
   font-size: 12px;
   line-height: 1.6;
   color: var(--theme-tip-text-color, #718096);
+}
+
+/* ---- 分区内的小类分组 ---- */
+.settings-subgroup {
+  margin-top: 14px;
+}
+
+.settings-subgroup:first-of-type {
+  margin-top: 0;
+}
+
+.settings-subtitle {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--theme-text-color, #2d3748);
+}
+
+/* ---- 侧边栏菜单分组标题 ---- */
+.settings-drawer-group-title {
+  margin: 10px 0 2px;
+  padding-left: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--theme-tip-text-color, #718096);
+  letter-spacing: 0.02em;
+}
+
+.settings-drawer-group-title:first-child {
+  margin-top: 0;
+}
+
+/* ---- 账号概览卡 ---- */
+.settings-account-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-account-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.settings-account-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-account-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.settings-account-nick {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-account-name .cosmetic-title-badge {
+  flex-shrink: 0;
+  margin-left: 0;
+}
+
+.settings-account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--theme-tip-text-color, #718096);
+}
+
+.settings-account-tag {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.1);
+  color: var(--theme-primary, #6366f1);
+}
+
+.settings-account-btn {
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 8px;
+  background: var(--theme-panel-bg, #fff);
+  color: var(--theme-text-color, #2d3748);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.settings-account-btn:hover {
+  border-color: var(--theme-primary, #6366f1);
+}
+
+.settings-account-loading {
+  font-size: 12px;
+  color: var(--theme-tip-text-color, #718096);
+}
+
+/* ---- 版本信息行 ---- */
+.settings-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.settings-version-value {
+  color: var(--theme-tip-text-color, #718096);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 操作按钮行 / 恢复本分类默认 ---- */
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.settings-actions .settings-save {
+  margin-top: 0;
+}
+
+.settings-reset-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.settings-reset-btn {
+  padding: 8px 14px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theme-text-color, #2d3748);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.settings-reset-btn:hover {
+  border-color: var(--theme-primary, #6366f1);
+  color: var(--theme-primary, #6366f1);
 }
 
 /* ---- 单选卡片（启动页） ---- */
@@ -155,6 +373,76 @@
   line-height: 1;
 }
 
+/* ---- 功能入口磁贴网格（入口分类） ---- */
+.settings-hub-tip {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.06);
+  color: var(--theme-tip-text-color, #718096);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.settings-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.settings-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 9px 12px;
+  border: 1px solid var(--theme-border-color, #e2e8f0);
+  border-radius: 10px;
+  background: var(--theme-panel-bg, #fff);
+  color: var(--theme-text-color, #2d3748);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.settings-entry:hover {
+  border-color: var(--theme-primary, #6366f1);
+  background: var(--surface-alt, #f7fafc);
+}
+
+.settings-entry-icon {
+  width: 22px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 16px;
+}
+
+.settings-entry-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-entry-name {
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-entry-hint {
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--theme-tip-text-color, #718096);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 退出登录等危险操作 */
 .settings-link.danger {
   color: #e53e3e;
@@ -219,25 +507,8 @@ body.density-compact .settings-content {
   filter: brightness(1.06);
 }
 
-/* ---- 其它界面偏好落到 body 上的开关 ---- */
-/* 悬浮聊天坞：按钮与展开面板都直接挂在 body 上 */
-body.hide-float-dock .float-dock-btn,
-body.hide-float-dock .float-dock-panel {
-  display: none !important;
-}
-
-/* 好友申请红点（顶部导航 / 全局抽屉共用） */
-body.hide-friend-badge .nav-btn__badge,
-body.hide-friend-badge .nav-drawer-item__badge {
-  display: none !important;
-}
-
-/* 棋盘最后一步标记（五子棋 / 围棋 / 象棋） */
-body.hide-last-move .gobang-cell.last-move::before,
-body.hide-last-move .go-cell.last-move::before,
-body.hide-last-move .chess-intersection.last-move::before {
-  display: none !important;
-}
+/* 注：悬浮聊天坞 / 好友红点 / 最后一步标记等全局 body 开关规则已迁到 styles/common.css，
+   因为本文件按路由懒加载，不能承担任意页面都要生效的样式。 */
 
 @media (max-width: 768px) {
   .settings-page {
@@ -251,11 +522,15 @@ body.hide-last-move .chess-intersection.last-move::before {
   }
 
   .settings-nav {
-    position: static;
+    position: sticky;
+    top: 0;
+    z-index: 20;
     flex-direction: row;
     gap: 8px;
     overflow-x: auto;
-    padding-bottom: 4px;
+    padding: 6px 0;
+    margin: 0 -2px;
+    background: var(--theme-bg, #f7fafc);
     -webkit-overflow-scrolling: touch;
   }
 
@@ -269,5 +544,51 @@ body.hide-last-move .chess-intersection.last-move::before {
 
   .settings-choices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-entry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .settings-entry {
+    min-height: 50px;
+    padding: 7px 9px;
+    gap: 6px;
+  }
+
+  .settings-entry-icon {
+    width: 18px;
+    font-size: 14px;
+  }
+
+  .settings-entry-name {
+    font-size: 12px;
+  }
+
+  .settings-account-card {
+    gap: 10px;
+  }
+
+  .settings-account-btn {
+    min-height: 40px;
+  }
+
+  .settings-reset-row {
+    justify-content: stretch;
+  }
+
+  .settings-reset-btn,
+  .settings-save {
+    min-height: 40px;
+  }
+
+  .settings-reset-row .settings-reset-btn {
+    flex: 1;
+  }
+
+  .settings-actions .settings-save,
+  .settings-actions .settings-reset-btn {
+    flex: 1;
   }
 }

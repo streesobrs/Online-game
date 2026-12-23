@@ -4,7 +4,7 @@
  * 匹配协议与 v1 一致：{ game: 'gobang'|'go'|'chinese-chess'|'snake' }。
  * 匹配成功/超时的完整对战逻辑在阶段 2 各游戏模块实现。
  */
-import { emit } from '../../core/socket.js';
+import { emit, ensureConnected } from '../../core/socket.js';
 import { store } from '../../core/store.js';
 import { eventBus } from '../../core/eventBus.js';
 import { el } from '../../utils/dom.js';
@@ -46,7 +46,7 @@ export function renderLobby(container) {
 
   function startMatch() {
     if (isMatching) return;
-    if (!store.get('socketConnected')) { toast.error('未连接服务器'); return; }
+    if (!ensureConnected()) { toast.warn('连接已断开，正在重新连接，请稍后重试'); return; }
     if (!store.get('user')) { toast.error('请先登录'); return; }
 
     isMatching = true;

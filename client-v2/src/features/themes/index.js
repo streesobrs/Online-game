@@ -67,6 +67,11 @@ function ensureThemes() {
   return loadingPromise;
 }
 
+/** 确保主题列表已从服务端加载（供抽屉等外部模块等待后重绘） */
+export function ensureThemesLoaded() {
+  return ensureThemes();
+}
+
 /** 当前主题 ID */
 export function getCurrentTheme() {
   return currentThemeId;
@@ -77,29 +82,50 @@ export function getThemeList() {
   return themes.map((t) => ({ ...t }));
 }
 
-/** 动态加载主题 CSS（异步，已缓存直接应用） */
-async function loadThemeCss(cssUrl) {
-  const oldStyle = document.getElementById('theme-dynamic-css');
-  if (oldStyle) oldStyle.remove();
-  if (!cssUrl) return;
+/** 读取主题 CSS 文本（带缓存） */
+async function fetchThemeCss(cssUrl) {
+  if (!cssUrl) return '';
+  if (cssCache.has(cssUrl)) return cssCache.get(cssUrl);
+  const res = await fetch(cssUrl);
+  const cssText = await res.text();
+  cssCache.set(cssUrl, cssText);
+  return cssText;
+}
 
-  let cssText = cssCache.get(cssUrl);
-  if (cssText === undefined) {
-    try {
-      const res = await fetch(cssUrl);
-      cssText = await res.text();
-      cssCache.set(cssUrl, cssText);
-    } catch (err) {
-      console.warn('[Themes] 主题 CSS 加载失败', cssUrl, err.message);
-      toast.error('主题样式加载失败');
-      return;
-    }
+/**
+ * 同步替换页面里的主题样式节点。
+ * 传入空字符串时移除动态样式（默认主题）。
+ */
+function applyThemeStyle(cssText) {
+  let style = document.getElementById('theme-dynamic-css');
+  if (!cssText) {
+    if (style) style.remove();
+    return;
   }
-
-  const style = document.createElement('style');
-  style.id = 'theme-dynamic-css';
+  if (!style) {
+    style = document.createElement('style');
+    style.id = 'theme-dynamic-css';
+    document.head.appendChild(style);
+  }
   style.textContent = cssText;
-  document.head.appendChild(style);
+}
+
+/**
+ * 加载并应用主题 CSS（初始化时用）。
+ * 先取到文本再一次性替换旧样式，避免出现「旧样式已删、新样式未到」的空窗。
+ */
+async function loadThemeCss(cssUrl) {
+  if (!cssUrl) {
+    applyThemeStyle('');
+    return;
+  }
+  try {
+    const cssText = await fetchThemeCss(cssUrl);
+    applyThemeStyle(cssText);
+  } catch (err) {
+    console.warn('[Themes] 主题 CSS 加载失败', cssUrl, err.message);
+    toast.error('主题样式加载失败');
+  }
 }
 
 /** 同步面板按钮高亮 */
@@ -111,6 +137,8 @@ function syncPanel() {
 
 /**
  * 应用主题
+ * 首次切换时主题 CSS 还没进缓存：先把 CSS 取回来，再在同一帧里切换 data-theme 与样式，
+ * 避免旧主题样式已被移除、新主题样式还在路上导致整页闪烁。
  * @param {string} id - 主题 ID
  */
 export async function applyTheme(id) {
@@ -121,9 +149,20 @@ export async function applyTheme(id) {
     return;
   }
 
+  let cssText = '';
+  if (theme.cssUrl) {
+    try {
+      cssText = await fetchThemeCss(theme.cssUrl);
+    } catch (err) {
+      console.warn('[Themes] 主题 CSS 加载失败', theme.cssUrl, err.message);
+      toast.error('主题样式加载失败');
+      return; // 加载失败就不切换，保持当前主题完整可用
+    }
+  }
+
   currentThemeId = theme.id;
   document.body.dataset.theme = theme.id;      // 触发 CSS 变量换肤
-  await loadThemeCss(theme.cssUrl);            // 加载主题 CSS
+  applyThemeStyle(cssText);                    // 与 data-theme 同帧替换样式
   localStorage.setItem(THEME_KEY, theme.id);   // 持久化（与 v1 一致）
   syncPanel();
   toast.success(`已切换主题：${theme.name}`);
@@ -140,6 +179,7 @@ export async function initThemes() {
   const theme = getTheme(saved);
   currentThemeId = theme ? theme.id : 'default';
   document.body.dataset.theme = currentThemeId;
+  // 只加载当前主题 CSS；其余主题等用户真正切换时再按需请求（applyTheme 会先取回再换肤）
   if (theme?.cssUrl) loadThemeCss(theme.cssUrl);
 }
 

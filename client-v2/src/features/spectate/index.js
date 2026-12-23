@@ -6,7 +6,7 @@
  * - 获取：emit('get_spectate_list') → spectate_list {games: [{gameId, gameType, player1, player2, moveCount, spectatorCount, isAI}]}
  * - 加入：emit('spectate_join', {gameId}) → spectate_joined {game:{gameId, gameType, moves, currentPlayer, ...}}
  */
-import { emit } from '../../core/socket.js';
+import { emit, ensureConnected } from '../../core/socket.js';
 import { eventBus } from '../../core/eventBus.js';
 import { store } from '../../core/store.js';
 import { el } from '../../utils/dom.js';
@@ -65,7 +65,7 @@ export function renderSpectate(container) {
           toast.warn('暂不支持观战该类型的游戏');
           return;
         }
-        if (!store.get('socketConnected')) { toast.error('未连接服务器'); return; }
+        if (!ensureConnected()) { toast.warn('连接已断开，正在重新连接，请稍后重试'); return; }
         if (!store.get('user')) { toast.error('请先登录'); return; }
         watchBtn.disabled = true;
         watchBtn.textContent = '⏳ 加入中...';
@@ -133,11 +133,12 @@ export function renderSpectate(container) {
       const msg = String(data?.message || '');
       if (msg && /观战|对局|游戏不存在/.test(msg)) toast.error(msg);
     });
-    if (store.get('socketConnected')) {
-      emit('spectate_join', { accountId: autoJoin.accountId });
-    } else {
-      toast.error('未连接服务器，请稍后重试');
+    // emit 未连接时会暂存并在连接/重连后自动补发，无需用户手动重试
+    if (!store.get('socketConnected')) {
+      ensureConnected();
+      toast.warn('连接已断开，正在重新连接，恢复后将自动加入观战');
     }
+    emit('spectate_join', { accountId: autoJoin.accountId });
   }
 
   loadList();

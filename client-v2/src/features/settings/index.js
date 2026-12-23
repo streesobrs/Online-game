@@ -2,13 +2,15 @@
  * 设置页（#/settings）
  *
  * 布局：左侧分类导航 + 右侧只渲染当前分类，避免所有设置项堆成一长条。
- * 分类：
- * - 🎨 外观：动画效果、界面密度
- * - 🧩 界面：导航栏与账号入口、启动页、悬浮与提醒（聊天坞 / 好友红点 / 好友申请提示）
- * - 🎮 对局：棋盘最后一步标记、游戏音效
+ * 分类（每个分类内部按小类分组）：
+ * - 🎨 外观：主题/装扮入口、动效（动画开关/速率）、布局（界面密度）
+ * - 🧭 界面：导航形态（顶部导航/账号入口）、侧边栏菜单、启动页、悬浮组件
+ * - 🔔 通知：提示条（位置/方向/时长/预览）、好友提醒、系统提醒（版本更新弹窗）
+ * - 🎮 游戏：棋盘辅助（最后一步标记）、声音（游戏音效）、游戏内设置入口说明
  * - ⌨ 快捷键：全部快捷键与自定义键位
- * - 👤 账号：密码、隐私、退出登录
- * - 🔗 更多：个人资料、重放新手指引、恢复默认
+ * - 👤 账号：账号概览、安全（密码/管理员）、隐私设置（分组）、退出登录
+ * - 🧭 入口：站内所有功能页面的完整快捷入口
+ * - ⚙️ 高级：版本与更新、实验功能（测试功能）、引导与客户端、重置
  *
  * 页面本身无状态：所有开关都直接读写 localStorage（layouts/mode.js + core/prefs.js），
  * 改动即时生效，重新进入页面也能读回当前值。
@@ -19,14 +21,20 @@ import { modal } from '../../components/modal.js';
 import { go } from '../../core/router.js';
 import * as auth from '../../core/auth.js';
 import { api } from '../../core/api.js';
-import { buildNavPrefsPanel, switchRow, selectRow } from '../../components/navPrefs.js';
+import { switchRow, selectRow } from '../../components/navPrefs.js';
 import { buildPrivacyRows, mergePrivacy } from '../../components/privacyPanel.js';
+import { PRIVACY_OPTIONS } from '../../data/privacyOptions.js';
 import { buildShortcutEditor } from '../../components/shortcutEditor.js';
-import { FEATURES } from '../../data/navItems.js';
+import { SHORTCUT_DEFS } from '../../data/shortcutDefs.js';
+import { isCustomized } from '../../core/shortcuts.js';
+import { getDrawerItems, getDrawerFixedItems } from '../../data/navItems.js';
 import { isTestMode, setTestMode } from '../../utils/features.js';
-import { setNavPrefs } from '../../layouts/mode.js';
+import { getNavPrefs, setNavPrefs } from '../../layouts/mode.js';
 import { store } from '../../core/store.js';
 import { eventBus } from '../../core/eventBus.js';
+import { getCurrentTheme, getThemeList } from '../themes/index.js';
+import { avatarEl, fetchAvatarData } from '../../utils/avatar.js';
+import { titleBadge } from '../../utils/cosmetics.js';
 import {
   START_PAGE_OPTIONS, ANIM_SPEED_OPTIONS, DENSITY_OPTIONS,
   TOAST_POSITION_OPTIONS, TOAST_DIRECTION_OPTIONS, TOAST_DURATION_OPTIONS,
@@ -35,11 +43,37 @@ import {
 import { startOnboarding, resetOnboarding, resetAllTours } from '../../components/onboarding.js';
 import { sfx } from '../../core/sfx.js';
 
+/** 旧分类 id 兼容（历史链接 / store 里可能还存着旧值） */
+const TAB_ALIASES = { game: 'gameplay', more: 'advanced' };
+
+/** 记住上次停留的设置分类 */
+const SETTINGS_TAB_KEY = 'ui-settings-tab';
+
+/** 设置项搜索：分类标签 + 关键词 */
+function matchesCategory(cat, query) {
+  const terms = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const hay = `${cat.label} ${cat.keywords || ''}`.toLowerCase();
+  return terms.every((term) => hay.includes(term));
+}
+
+/** 隐私设置按小类分组 */
+const PRIVACY_BASIC_KEYS = ['bio', 'stats', 'achievements', 'isAdmin'];
+const PRIVACY_TIME_KEYS = ['createdAt', 'loginCount', 'lastLogin', 'lastSeen'];
+
 /** 分区外壳 */
 function section(title, hint, children) {
   return el('section', { class: 'settings-section panel' }, [
     el('h2', { class: 'panel-title' }, title),
     hint ? el('p', { class: 'settings-hint' }, hint) : null,
+    ...children,
+  ]);
+}
+
+/** 分区内的小类分组 */
+function subgroup(title, children) {
+  return el('div', { class: 'settings-subgroup' }, [
+    el('h3', { class: 'settings-subtitle' }, title),
     ...children,
   ]);
 }
@@ -63,6 +97,116 @@ function linkButton(icon, label, onClick) {
     el('span', { class: 'settings-link-label' }, label),
     el('span', { class: 'settings-link-arrow' }, '›'),
   ]);
+}
+
+/** 恢复本分类默认按钮 */
+function resetCategoryButton(onClick, label = '恢复本分类默认') {
+  return el('div', { class: 'settings-reset-row' }, [
+    el('button', { class: 'settings-reset-btn', type: 'button', onClick }, label),
+  ]);
+}
+
+/** 功能入口磁贴（入口页网格用） */
+function entryTile({ icon, name, hint, onClick }) {
+  return el('button', { class: 'settings-entry', type: 'button', title: name, onClick }, [
+    el('span', { class: 'settings-entry-icon' }, icon),
+    el('span', { class: 'settings-entry-text' }, [
+      el('span', { class: 'settings-entry-name' }, name),
+      hint ? el('span', { class: 'settings-entry-hint' }, hint) : null,
+    ]),
+  ]);
+}
+
+/**
+ * 设置页「入口」分类的完整功能清单。
+ * 覆盖全部已注册的用户可访问路由（含大厅内游戏、已并入个人资料/设置页的别名路由），
+ * 新增功能时同步在这里补一条即可。
+ */
+const HUB_SECTIONS = [
+  {
+    title: '🎮 游戏',
+    hint: '直接打开对应游戏，或进入游戏大厅选择联机 / AI 模式。',
+    items: [
+      { id: 'games', icon: '🎮', name: '游戏大厅', hint: '全部游戏与模式' },
+      { id: 'gobang', icon: '⚫', name: '五子棋', hint: '15×15 联机 / AI' },
+      { id: 'go', icon: '⚪', name: '围棋', hint: '19 路联机 / AI' },
+      { id: 'chinese-chess', icon: '♟', name: '中国象棋', hint: '联机 / AI 对战' },
+      { id: 'snake', icon: '🐍', name: '贪吃蛇', hint: '多人同屏竞技' },
+      { id: 'match3', icon: '🍬', name: '消消乐', hint: '单机三消闯关' },
+      { id: 'train3d', icon: '🚆', name: '3D驾驶', hint: '列车驾驶模拟' },
+      { id: 'survivors', icon: '⚔️', name: '刷怪肉鸽', hint: '俯视角割草肉鸽' },
+      { id: 'doudizhu', icon: '🃏', name: '斗地主', hint: '3 人联机房间' },
+    ],
+  },
+  {
+    title: '👥 社交',
+    hint: '公告、好友与聊天。',
+    items: [
+      { id: 'announcements', icon: '📢', name: '公告', hint: '站点与活动公告' },
+      { id: 'friends', icon: '💛', name: '好友', hint: '好友列表与申请' },
+      { id: 'chat', icon: '💬', name: '聊天', hint: '大厅聊天与私聊' },
+    ],
+  },
+  {
+    title: '🏆 竞技与辅助',
+    hint: '榜单、观战、每日一题、成就与帮助。',
+    items: [
+      { id: 'leaderboard', icon: '📊', name: '排行榜', hint: '各游戏榜单' },
+      { id: 'spectate', icon: '👁', name: '观战', hint: '观看进行中的对局' },
+      { id: 'puzzle', icon: '🧩', name: '每日一题', hint: '五子棋残局挑战' },
+      { id: 'achievements', icon: '🏆', name: '成就', hint: '成就进度与奖励' },
+      { id: 'feedback', icon: '📝', name: '帮助/反馈', hint: '帮助、反馈与更新日志' },
+    ],
+  },
+  {
+    title: '📖 图鉴与成长',
+    hint: '收集与养成内容。',
+    items: [
+      { id: 'codex', icon: '📖', name: '图鉴', hint: '消消乐图鉴与养成' },
+      { id: 'survivor-codex', icon: '🌟', name: '刷怪图鉴', hint: '天赋 / 强化 / 怪物' },
+    ],
+  },
+  {
+    title: '👤 账号与消费',
+    hint: '个人资料、商城、主题与设置。',
+    items: [
+      { id: 'profile', icon: '👤', name: '个人资料', hint: '资料 / 战绩 / 成就' },
+      { id: 'shop', icon: '🛒', name: '商城', hint: '装扮 / 道具 / 抽奖' },
+      { id: 'themes', icon: '🎨', name: '主题', hint: '切换界面主题' },
+      { id: 'shortcuts', icon: '⌨', name: '快捷键', hint: '查看与自定义键位' },
+      { id: 'admin', icon: '🛠️', name: '后台管理', hint: '仅管理员可见', adminOnly: true },
+    ],
+  },
+  {
+    title: '🕰️ 客户端与引导',
+    hint: '切换旧版界面或重新查看新手指引。',
+    items: [
+      { id: '__legacy', icon: '🕰️', name: '旧版客户端', hint: '切回旧版界面' },
+      { id: '__tour', icon: '🧭', name: '重放新手指引', hint: '重新查看引导气泡' },
+    ],
+  },
+];
+
+/** 当前主题名称（主题选择仍保留在个人资料页） */
+function currentThemeName() {
+  const id = getCurrentTheme() || localStorage.getItem('selectedTheme') || 'default';
+  const found = getThemeList().find((t) => t.id === id);
+  if (found) return found.name;
+  return id === 'default' ? '默认' : id;
+}
+
+/** 等级计算（与服务端 / 个人资料页同算法，仅用于概览显示） */
+function calcLevel(totalExp, expMap = {}, maxLevel = 50) {
+  const getExp = (lv) => expMap[lv] || Math.max(100, (lv - 1) * 100);
+  let level = 1;
+  let exp = totalExp || 0;
+  while (level < maxLevel) {
+    const need = getExp(level);
+    if (exp < need) break;
+    exp -= need;
+    level += 1;
+  }
+  return level;
 }
 
 /** 修改 / 设置密码弹窗（与个人资料页行为一致） */
@@ -134,39 +278,6 @@ function openAdminUpgradeModal() {
   setTimeout(() => keyEl.focus(), 50);
 }
 
-/**
- * 隐私设置内嵌分区：渲染后异步从服务端拉最新值
- * （服务端字段过滤依赖这些开关，所以每次进入都以服务端为准）
- */
-function buildPrivacySection() {
-  const host = el('div', { class: 'settings-privacy' }, [
-    el('div', { class: 'settings-hint' }, '⏳ 读取隐私设置...'),
-  ]);
-  const userId = localStorage.getItem('currentAccountId') || '';
-  (async () => {
-    let serverPrivacy = {};
-    try {
-      const res = await api.profile.get(userId);
-      serverPrivacy = res?.privacy || {};
-    } catch (err) { /* 拉取失败就用默认值，至少能改 */ }
-    const toggles = mergePrivacy(serverPrivacy);
-    host.innerHTML = '';
-    host.append(
-      el('p', { class: 'settings-hint' },
-        '关闭后，其他用户查看你的主页 / 资料卡时看不到对应信息。'),
-      el('div', { class: 'privacy-rows' }, buildPrivacyRows(toggles)),
-      el('button', {
-        class: 'btn-primary settings-save',
-        onClick: () => {
-          auth.updateProfile({ privacy: { ...toggles } });
-          toast.info('隐私设置已保存');
-        },
-      }, '保存隐私设置'),
-    );
-  })();
-  return section('🛡️ 隐私设置', null, [host]);
-}
-
 /** 当前登录账号是否为管理员（后台入口只对管理员显示） */
 function isAdminAccount() {
   const user = store.get('user');
@@ -175,38 +286,245 @@ function isAdminAccount() {
 }
 
 /**
+ * 账号概览卡：先用本地缓存同步渲染出完整卡片（固定高度），
+ * 异步数据回来只更新文字/头像，不重建结构，避免切换分类时高度跳变导致抖动。
+ */
+function buildAccountOverviewSection() {
+  const user = store.get('user');
+  const inner = user?.account?.account || user?.account || {};
+  const userId = localStorage.getItem('currentAccountId') || inner.id || '';
+  const initialName = inner.nickname || inner.username
+    || localStorage.getItem('nickname') || '未命名';
+  const initialType = inner.type === 'guest'
+    ? '游客账号'
+    : (inner.isAdmin ? '管理员' : '正式账号');
+
+  const avatarHost = el('div', { class: 'settings-account-avatar' }, avatarEl(null, null, 48));
+  const nameEl = el('span', { class: 'settings-account-nick' }, initialName);
+  const nameWrap = el('div', { class: 'settings-account-name', title: initialName }, [nameEl]);
+  const tagEl = el('span', { class: 'settings-account-tag' }, initialType);
+  const levelEl = el('span', { class: 'settings-account-level' }, 'Lv.…');
+  let idEl = inner.id ? el('span', { class: 'settings-account-id' }, `ID ${inner.id}`) : null;
+  const metaEl = el('div', { class: 'settings-account-meta' }, [tagEl, levelEl, idEl]);
+  const host = el('div', { class: 'settings-account-card' }, [
+    avatarHost,
+    el('div', { class: 'settings-account-info' }, [nameWrap, metaEl]),
+    el('button', {
+      class: 'settings-account-btn',
+      type: 'button',
+      onClick: () => go('profile'),
+    }, '个人资料 ›'),
+  ]);
+
+  (async () => {
+    let data = null;
+    let expMap = {};
+    let avatarData = null;
+    try {
+      const [proRes, expRes, av] = await Promise.all([
+        api.profile.get(userId),
+        api.profile.levelExp(),
+        fetchAvatarData(userId).catch(() => null),
+      ]);
+      data = proRes?.data || null;
+      expMap = expRes?.data || {};
+      avatarData = av;
+    } catch (err) { /* 失败时保留本地缓存渲染 */ }
+
+    const account = data?.account || inner;
+    const nickname = account.nickname || account.username
+      || localStorage.getItem('nickname') || initialName;
+    const typeTag = account.type === 'guest'
+      ? '游客账号'
+      : (account.isAdmin ? '管理员' : '正式账号');
+    const exp = data?.profile?.exp ?? user?.account?.profile?.exp ?? 0;
+    const level = calcLevel(exp, expMap);
+    const cosmetics = avatarData?.cosmetics || data?.cosmetics || null;
+    const cosmeticConfig = avatarData?.cosmeticConfig || null;
+
+    // 只更新已有节点内容，卡片高度保持不变
+    nameEl.textContent = nickname;
+    nameWrap.title = nickname;
+    nameWrap.querySelectorAll('.cosmetic-title-badge').forEach((n) => n.remove());
+    const badge = titleBadge(cosmetics, cosmeticConfig);
+    if (badge) nameWrap.append(badge);
+    tagEl.textContent = typeTag;
+    levelEl.textContent = `Lv.${level}`;
+    if (account.id) {
+      if (!idEl) {
+        idEl = el('span', { class: 'settings-account-id' });
+        metaEl.append(idEl);
+      }
+      idEl.textContent = `ID ${account.id}`;
+    }
+    avatarHost.innerHTML = '';
+    avatarHost.append(avatarEl(cosmetics, cosmeticConfig, 48));
+  })();
+  return section('👤 账号概览', null, [host]);
+}
+
+/**
+ * 隐私设置：先用默认值同步渲染完整列表（高度固定），
+ * 服务端数据回来只同步开关值（行数/结构不变），避免加载完成时页面高度突变。
+ */
+function buildPrivacySection() {
+  const userId = localStorage.getItem('currentAccountId') || '';
+  const toggles = mergePrivacy({});
+  const basicHost = el('div', { class: 'privacy-rows' });
+  const timeHost = el('div', { class: 'privacy-rows' });
+  const renderRows = () => {
+    basicHost.innerHTML = '';
+    timeHost.innerHTML = '';
+    basicHost.append(...buildPrivacyRows(toggles,
+      PRIVACY_OPTIONS.filter((o) => PRIVACY_BASIC_KEYS.includes(o.key))));
+    timeHost.append(...buildPrivacyRows(toggles,
+      PRIVACY_OPTIONS.filter((o) => PRIVACY_TIME_KEYS.includes(o.key))));
+  };
+  renderRows();
+
+  let touched = false;
+  const host = el('div', { class: 'settings-privacy' }, [
+    el('p', { class: 'settings-hint' },
+      '关闭后，其他用户查看你的主页 / 资料卡时看不到对应信息。'),
+    subgroup('基本资料展示', [basicHost]),
+    subgroup('时间与登录信息', [timeHost]),
+    el('div', { class: 'settings-actions' }, [
+      el('button', {
+        class: 'btn-primary settings-save',
+        onClick: () => {
+          auth.updateProfile({ privacy: { ...toggles } });
+          toast.info('隐私设置已保存');
+        },
+      }, '保存隐私设置'),
+      el('button', {
+        class: 'settings-reset-btn',
+        type: 'button',
+        onClick: () => {
+          PRIVACY_OPTIONS.forEach((opt) => { toggles[opt.key] = opt.default; });
+          renderRows();
+          toast.info('已还原为默认值，点击保存后生效');
+        },
+      }, '恢复默认隐私设置'),
+    ]),
+  ]);
+  host.addEventListener('change', () => { touched = true; });
+
+  // 服务端值回来前用户已经手动改过，就不再覆盖
+  (async () => {
+    try {
+      const res = await api.profile.get(userId);
+      if (touched) return;
+      const merged = mergePrivacy(res?.privacy || {});
+      Object.keys(merged).forEach((k) => { toggles[k] = merged[k]; });
+      renderRows();
+    } catch (err) { /* 保留默认值，至少能改 */ }
+  })();
+
+  return section('🛡️ 隐私设置', null, [host]);
+}
+
+/**
  * 侧边栏（全局抽屉）菜单项开关
  * 勾选 = 在右侧抽屉里显示；关闭即从抽屉移除，顶部导航不受影响
  */
 function buildDrawerNavPanel() {
   const hidden = new Set(getUiPrefs().drawerHidden);
-  const items = [
-    { id: 'games', name: '🎮 游戏' },
-    ...FEATURES.filter((i) => !i.inProfile).map((i) => ({ id: i.id, name: `${i.icon} ${i.name}` })),
-  ];
+  const items = getDrawerItems({ includeAdmin: isAdminAccount() });
+  const fixedItems = getDrawerFixedItems({ includeAdmin: isAdminAccount() });
   const toggle = (id, visible) => {
     const next = new Set(getUiPrefs().drawerHidden);
     if (visible) next.delete(id);
     else next.add(id);
     setUiPrefs({ drawerHidden: [...next] });
   };
-  return el('div', { class: 'nav-prefs' }, items.map((item) => {
-    // 设置入口固定保留：全部隐藏后仍需能回到设置页
-    if (item.id === 'settings') {
-      return switchRow({
-        name: item.name,
-        hint: '固定显示，避免隐藏后无法回到设置',
-        checked: true,
-        disabled: true,
-        onChange: () => { /* 固定项，不响应 */ },
-      });
+
+  // 按分组渲染：游戏 / 社交 / 辅助 / 账号与消费 / 设置
+  const groups = [];
+  items.forEach((item) => {
+    let group = groups.find((g) => g.title === item.group);
+    if (!group) {
+      group = { title: item.group, items: [] };
+      groups.push(group);
     }
-    return switchRow({
-      name: item.name,
-      checked: !hidden.has(item.id),
-      onChange: (v) => toggle(item.id, v),
-    });
-  }));
+    group.items.push(item);
+  });
+
+  return el('div', { class: 'nav-prefs settings-drawer-prefs' }, [
+    ...groups.flatMap((group) => [
+      el('div', { class: 'settings-drawer-group-title' }, group.title),
+      ...group.items.map((item) => switchRow({
+        name: `${item.icon} ${item.name}`,
+        checked: !hidden.has(item.id),
+        onChange: (v) => toggle(item.id, v),
+      })),
+    ]),
+    // 底部固定入口：不随列表滚动，也不可隐藏
+    el('div', { class: 'settings-drawer-group-title' }, '固定入口（底部）'),
+    ...fixedItems.map((item) => switchRow({
+      name: `${item.icon} ${item.name}`,
+      hint: '固定在侧边栏底部，不随列表滚动',
+      checked: true,
+      disabled: true,
+      onChange: () => { /* 固定项，不响应 */ },
+    })),
+  ]);
+}
+
+/** 当前版本信息行（异步读取 /version） */
+function buildVersionRow() {
+  const valueEl = el('span', { class: 'settings-version-value' }, '读取中...');
+  fetch('/version', { cache: 'no-store' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      const build = Number(data?.build);
+      if (Number.isInteger(build) && build > 0) {
+        valueEl.textContent = data.version
+          ? `v${data.version} · Build ${build}`
+          : `Build ${build}`;
+      } else {
+        valueEl.textContent = '未知';
+      }
+    })
+    .catch(() => { valueEl.textContent = '未知'; });
+  return el('div', { class: 'settings-version-row' }, [
+    el('span', { class: 'settings-version-label' }, '当前版本'),
+    valueEl,
+  ]);
+}
+
+/** 统计某个分类里改动过的设置项数量（用于分类导航角标） */
+function countCategoryChanges(id) {
+  const p = getUiPrefs();
+  const nav = getNavPrefs();
+  switch (id) {
+    case 'appearance':
+      return (p.animEnabled !== true ? 1 : 0)
+        + (p.animSpeed !== 1 ? 1 : 0)
+        + (p.density !== 'standard' ? 1 : 0);
+    case 'interface':
+      return (nav.topbar !== true ? 1 : 0)
+        + (nav.account !== 'drawer' ? 1 : 0)
+        + (p.startPage !== 'games' ? 1 : 0)
+        + (p.floatChat !== true ? 1 : 0)
+        + (p.drawerHidden.length > 0 ? 1 : 0);
+    case 'notifications':
+      return (p.toastPosition !== 'top-right' ? 1 : 0)
+        + (p.toastDirection !== 'auto' ? 1 : 0)
+        + (p.toastDuration !== 3000 ? 1 : 0)
+        + (p.friendBadge !== true ? 1 : 0)
+        + (p.friendToast !== true ? 1 : 0)
+        + (p.friendOnline !== true ? 1 : 0)
+        + (p.updatePopup !== true ? 1 : 0);
+    case 'gameplay':
+      return (p.lastMove !== true ? 1 : 0)
+        + (p.sfxEnabled !== true ? 1 : 0);
+    case 'shortcuts':
+      return SHORTCUT_DEFS.filter((d) => isCustomized(d.id)).length;
+    case 'advanced':
+      return isTestMode() ? 1 : 0;
+    default:
+      return 0;
+  }
 }
 
 /**
@@ -214,17 +532,22 @@ function buildDrawerNavPanel() {
  * @param {HTMLElement} container - #view-root
  */
 export function renderSettings(container) {
-  // 当前分类：默认「外观」；旧路由 #/shortcuts 会通过 settings.initTab 指定初始分类
+  // 当前分类：优先旧路由 #/shortcuts 指定的分类，其次上次停留的分类，默认「外观」
   let activeTab = 'appearance';
   const initTab = store.get('settings.initTab');
   if (initTab) {
-    activeTab = initTab;
+    activeTab = TAB_ALIASES[initTab] || initTab;
     store.set('settings.initTab', null); // 已消费，避免下次进入仍停在该分类
+  } else {
+    try {
+      const savedTab = localStorage.getItem(SETTINGS_TAB_KEY);
+      if (savedTab) activeTab = TAB_ALIASES[savedTab] || savedTab;
+    } catch (err) { /* 隐私模式忽略 */ }
   }
   // 快捷键采集监听：切换分类时必须解绑，否则会拦下全站按键
   let editorCleanup = null;
 
-  // 提权成功：刷新当前分类（「升级为管理员」消失，「更多」里的后台入口变为可见），并询问是否前往
+  // 提权成功：刷新当前分类（「升级为管理员」消失，「入口」里的后台入口变为可见），并询问是否前往
   const offAdminUpgrade = eventBus.on('user:adminUpgradeResult', (data) => {
     if (!data?.success) return;
     render();
@@ -245,8 +568,18 @@ export function renderSettings(container) {
       id: 'appearance',
       icon: '🎨',
       label: '外观',
+      keywords: '主题 装扮 皮肤 动画 动效 速率 密度 紧凑 外观 特效',
       build: (prefs) => [
-        section('✨ 动画', '动画总开关与播放速率，改动立即生效。', [
+        section('🎨 主题与装扮', '主题与外观装扮仍在个人资料 / 商城中管理，这里提供快捷入口。', [
+          el('div', { class: 'settings-links' }, [
+            linkButton('🎨', `主题设置（当前：${currentThemeName()}）`, () => go('themes')),
+            linkButton('✨', '我的装扮', () => {
+              store.set('shop.initView', 'cosmetics');
+              go('shop');
+            }),
+          ]),
+        ]),
+        section('✨ 动效', '动画总开关与播放速率，改动立即生效。', [
           el('div', { class: 'nav-prefs' }, [
             switchRow({
               name: '启用动画',
@@ -264,6 +597,10 @@ export function renderSettings(container) {
               value: String(prefs.animSpeed),
               onChange: (v) => setUiPrefs({ animSpeed: parseFloat(v) }),
             }),
+          ]),
+        ]),
+        section('📐 布局', '控制面板与列表的紧凑程度。', [
+          el('div', { class: 'nav-prefs' }, [
             selectRow({
               name: '界面密度',
               hint: '紧凑会缩小面板内边距，一屏显示更多内容',
@@ -273,7 +610,83 @@ export function renderSettings(container) {
             }),
           ]),
         ]),
-        section('💬 提示条', '界面上浮动提示（保存成功、奖励到账等）的位置与时长。', [
+        resetCategoryButton(() => {
+          resetUiPrefs(['animEnabled', 'animSpeed', 'density']);
+          render();
+          toast.success('已恢复外观默认设置');
+        }),
+      ],
+    },
+    {
+      id: 'interface',
+      icon: '🧭',
+      label: '界面',
+      keywords: '顶部导航 导航栏 账号入口 抽屉 悬浮头像 侧边栏 菜单 启动页 默认页 悬浮聊天坞 悬浮窗 导航',
+      build: (prefs) => {
+        const nav = getNavPrefs();
+        return [
+          section('🧭 导航形态', '导航栏与账号入口的显示方式，改动即时生效。', [
+            el('div', { class: 'nav-prefs' }, [
+              switchRow({
+                name: '顶部导航栏',
+                hint: '游戏 / 好友 / 聊天 / 商城等大类按钮',
+                checked: nav.topbar,
+                onChange: (v) => { setNavPrefs({ topbar: v }); },
+              }),
+              selectRow({
+                name: '账号入口',
+                hint: '账号信息收进右侧贴边把手，或显示在右上角悬浮头像',
+                options: [
+                  { id: 'drawer', name: '全局抽屉（右侧把手）' },
+                  { id: 'float', name: '悬浮头像（右上角）' },
+                ],
+                value: nav.account,
+                onChange: (v) => { setNavPrefs({ account: v }); },
+              }),
+            ]),
+          ]),
+          section('🧭 侧边栏菜单', '右侧抽屉里显示哪些入口；关闭后仍可从对应页面进入。', [
+            buildDrawerNavPanel(),
+          ]),
+          section('🚪 启动与默认', '直接打开站点（没有 #/xxx）时落在哪一页。', [
+            el('div', { class: 'settings-choices' },
+              START_PAGE_OPTIONS.map((opt) => choiceCard({
+                icon: opt.icon,
+                name: opt.name,
+                active: prefs.startPage === opt.id,
+                onSelect: () => {
+                  setUiPrefs({ startPage: opt.id });
+                  render();
+                  toast.success(`启动页已设为「${opt.name}」`);
+                },
+              }))),
+          ]),
+          section('💬 悬浮组件', '页面角落的常驻组件，按需保留。', [
+            el('div', { class: 'nav-prefs' }, [
+              switchRow({
+                name: '悬浮聊天坞',
+                hint: '右下角的聊天 / 在线按钮；关闭后仍可从导航栏「聊天」进入',
+                checked: prefs.floatChat,
+                onChange: (v) => setUiPrefs({ floatChat: v }),
+              }),
+            ]),
+          ]),
+          resetCategoryButton(() => {
+            setNavPrefs({ topbar: true, account: 'drawer' });
+            resetUiPrefs(['startPage', 'floatChat', 'drawerHidden']);
+            render();
+            toast.success('已恢复界面默认设置');
+          }),
+        ];
+      },
+    },
+    {
+      id: 'notifications',
+      icon: '🔔',
+      label: '通知',
+      keywords: '提示条 toast 位置 方向 时长 预览 好友 申请 红点 弹窗 上线 更新 版本 通知',
+      build: (prefs) => [
+        section('💬 提示条', '界面上浮动提示（保存成功、奖励到账等）的位置、方向与时长。', [
           el('div', { class: 'nav-prefs' }, [
             selectRow({
               name: '显示位置',
@@ -303,40 +716,14 @@ export function renderSettings(container) {
               onChange: (v) => setUiPrefs({ toastDuration: parseInt(v, 10) }),
             }),
           ]),
+          el('button', {
+            class: 'btn-primary settings-save',
+            type: 'button',
+            onClick: () => toast.info('这是一条提示预览，位置与时长按当前设置显示'),
+          }, '预览提示效果'),
         ]),
-      ],
-    },
-    {
-      id: 'interface',
-      icon: '🧩',
-      label: '界面',
-      build: (prefs) => [
-        section('🧩 导航与入口', '导航栏与账号入口的显示方式，拨动即时生效。',
-          [buildNavPrefsPanel()]),
-        section('🧭 侧边栏菜单', '右侧抽屉里显示哪些入口；关闭后仍可从对应大类页进入。', [
-          buildDrawerNavPanel(),
-        ]),
-        section('🚪 启动页', '直接打开站点（没有 #/xxx）时落在哪一页。', [
-          el('div', { class: 'settings-choices' },
-            START_PAGE_OPTIONS.map((opt) => choiceCard({
-              icon: opt.icon,
-              name: opt.name,
-              active: prefs.startPage === opt.id,
-              onSelect: () => {
-                setUiPrefs({ startPage: opt.id });
-                render();
-                toast.success(`启动页已设为「${opt.name}」`);
-              },
-            }))),
-        ]),
-        section('💬 悬浮与提醒', '页面角落的常驻组件与提示，按需保留。', [
+        section('👥 好友提醒', '好友申请与上线时的提示方式。', [
           el('div', { class: 'nav-prefs' }, [
-            switchRow({
-              name: '悬浮聊天坞',
-              hint: '右下角的聊天 / 在线按钮；关闭后仍可从导航栏「聊天」进入',
-              checked: prefs.floatChat,
-              onChange: (v) => setUiPrefs({ floatChat: v }),
-            }),
             switchRow({
               name: '好友申请红点',
               hint: '导航栏「好友」上的待处理申请数字角标',
@@ -357,14 +744,33 @@ export function renderSettings(container) {
             }),
           ]),
         ]),
+        section('🆕 系统提醒', '版本更新等系统级提示。', [
+          el('div', { class: 'nav-prefs' }, [
+            switchRow({
+              name: '版本更新弹窗',
+              hint: '检测到新版本时自动弹出更新内容；关闭后仍可在「高级与关于」查看更新日志',
+              checked: prefs.updatePopup,
+              onChange: (v) => setUiPrefs({ updatePopup: v }),
+            }),
+          ]),
+        ]),
+        resetCategoryButton(() => {
+          resetUiPrefs([
+            'toastPosition', 'toastDirection', 'toastDuration',
+            'friendBadge', 'friendToast', 'friendOnline', 'updatePopup',
+          ]);
+          render();
+          toast.success('已恢复通知默认设置');
+        }),
       ],
     },
     {
-      id: 'game',
+      id: 'gameplay',
       icon: '🎮',
-      label: '对局',
+      label: '游戏',
+      keywords: '棋盘 最后一步 标记 音效 声音 游戏 斗地主 刷怪 3D 画质 震动 牌面 排序',
       build: (prefs) => [
-        section('🎮 棋盘提示', '棋盘上的辅助标记，关闭不影响走子规则。', [
+        section('🎯 棋盘辅助', '棋盘上的辅助标记，关闭不影响走子规则。', [
           switchRow({
             name: '最后一步标记',
             hint: '在上一手落点显示标记（五子棋 / 围棋 / 象棋）',
@@ -386,12 +792,26 @@ export function renderSettings(container) {
             },
           }),
         ]),
+        section('🎛️ 游戏内设置', '画质、震动、牌面排序等专属设置保留在各游戏内调整，点击可直接进入对应游戏。', [
+          el('div', { class: 'settings-links' }, [
+            linkButton('🃏', '斗地主：牌面排序 / 音效（游戏内右上角）', () => go('doudizhu')),
+            linkButton('⚔️', '刷怪肉鸽：画质预设 / 粒子 / 震动（游戏内「画质设置」）', () => go('survivors')),
+            linkButton('🚆', '3D驾驶：分辨率 / 阴影 / 植被 / 音效（游戏内设置）', () => go('train3d')),
+          ]),
+        ]),
+        resetCategoryButton(() => {
+          resetUiPrefs(['lastMove', 'sfxEnabled']);
+          sfx.setEnabled(getUiPrefs().sfxEnabled);
+          render();
+          toast.success('已恢复游戏默认设置');
+        }),
       ],
     },
     {
       id: 'shortcuts',
       icon: '⌨',
       label: '快捷键',
+      keywords: '快捷键 键位 改键 重置 键盘',
       build: () => {
         const editor = buildShortcutEditor();
         editorCleanup = editor.destroy;
@@ -404,14 +824,21 @@ export function renderSettings(container) {
       id: 'account',
       icon: '👤',
       label: '账号',
+      keywords: '账号 头像 昵称 等级 密码 安全 管理员 隐私 签名 战绩 成就 注册 登录 退出 资料',
       build: () => [
-        section('👤 账号与安全', null, [
+        buildAccountOverviewSection(),
+        section('🔐 安全', '账号密码与管理员权限。', [
           el('div', { class: 'settings-links' }, [
             linkButton('🔑', '修改 / 设置密码', () => { openPasswordModal(); }),
             // 仅非管理员显示：凭升级密钥自助提权
             isAdminAccount()
               ? null
               : linkButton('👑', '升级为管理员', openAdminUpgradeModal),
+          ]),
+        ]),
+        buildPrivacySection(),
+        section('🚪 会话', '退出当前账号。', [
+          el('div', { class: 'settings-links' }, [
             el('button', {
               class: 'settings-link danger',
               onClick: () => {
@@ -429,15 +856,58 @@ export function renderSettings(container) {
             ]),
           ]),
         ]),
-        buildPrivacySection(),
       ],
     },
     {
-      id: 'more',
-      icon: '🔗',
-      label: '更多',
+      id: 'hub',
+      icon: '🧭',
+      label: '入口',
+      keywords: '入口 导航 页面 快捷 游戏 社交 辅助 图鉴 商城 资料 旧版 首页',
+      build: () => {
+        const handleEntry = (item) => {
+          if (item.id === '__legacy') { window.location.href = '/'; return; }
+          if (item.id === '__tour') {
+            resetOnboarding();
+            resetAllTours();
+            go('games');
+            setTimeout(() => startOnboarding(), 500);
+            return;
+          }
+          go(item.id);
+        };
+        const sections = HUB_SECTIONS.map((group) => {
+          const items = group.items.filter((item) => !item.adminOnly || isAdminAccount());
+          if (!items.length) return null;
+          return section(group.title, group.hint, [
+            el('div', { class: 'settings-entry-grid' },
+              items.map((item) => entryTile({
+                icon: item.icon,
+                name: item.name,
+                hint: item.hint,
+                onClick: () => handleEntry(item),
+              }))),
+          ]);
+        }).filter(Boolean);
+        return [
+          el('p', { class: 'settings-hub-tip' },
+            '站内全部功能入口都在这里；想调整右侧抽屉显示哪些入口，可到「界面 → 侧边栏菜单」开关。'),
+          ...sections,
+        ];
+      },
+    },
+    {
+      id: 'advanced',
+      icon: '⚙️',
+      label: '高级',
+      keywords: '版本 更新 日志 测试 实验 指引 旧版 重置 恢复 默认 关于 检查',
       build: () => [
-        section('🧪 测试功能', '开启后显示尚未正式开放的入口，仅保存在本机浏览器。', [
+        section('ℹ️ 版本与更新', '当前客户端版本与更新记录。', [
+          el('div', { class: 'nav-prefs' }, [buildVersionRow()]),
+          el('div', { class: 'settings-links', style: 'margin-top:10px;' }, [
+            linkButton('📰', '查看更新日志', () => go('feedback')),
+          ]),
+        ]),
+        section('🧪 实验功能', '开启后显示尚未正式开放的入口，仅保存在本机浏览器。', [
           el('div', { class: 'nav-prefs' }, [
             switchRow({
               name: '启用测试功能',
@@ -450,38 +920,72 @@ export function renderSettings(container) {
             }),
           ]),
         ]),
-        section('🔗 更多入口', null, [
+        section('🕰️ 引导与客户端', '重新体验新手指引或切换回旧版界面。', [
           el('div', { class: 'settings-links' }, [
-            linkButton('👤', '个人资料', () => go('profile')),
-            // 仅管理员可见：后台管理入口（身份需先在后台提权）
-            isAdminAccount()
-              ? linkButton('🛠️', '后台管理', () => go('admin'))
-              : null,
             linkButton('🧭', '重放新手指引', () => {
               resetOnboarding();
               resetAllTours();
               go('games');
               setTimeout(() => startOnboarding(), 500);
             }),
-            linkButton('♻️', '恢复默认设置', () => {
+            linkButton('🕰️', '切换旧版客户端', () => { window.location.href = '/'; }),
+          ]),
+        ]),
+        section('♻️ 重置', '恢复本分类或全部本地设置，不会影响账号数据、隐私、快捷键与主题。', [
+          el('div', { class: 'settings-links' }, [
+            linkButton('♻️', '恢复全部设置', () => {
               modal.show({
-                title: '♻️ 恢复默认设置',
-                content: '将把「外观 / 界面 / 对局」恢复为默认值，主题、快捷键、账号数据不受影响。',
+                title: '♻️ 恢复全部设置',
+                content: '将重置「外观 / 界面 / 通知 / 游戏 / 测试功能」为默认值；账号数据、隐私设置、快捷键与主题不受影响。',
                 confirmText: '恢复默认',
                 onConfirm: () => {
                   // 导航：顶部导航栏开启、账号入口 = 全局抽屉（mode.js 默认值）
                   setNavPrefs({ topbar: true, account: 'drawer' });
                   resetUiPrefs();
+                  setTestMode(false);
+                  sfx.setEnabled(getUiPrefs().sfxEnabled);
                   render();
-                  toast.success('已恢复默认设置');
+                  toast.success('已恢复全部默认设置');
                 },
               });
             }),
           ]),
+          resetCategoryButton(() => {
+            setTestMode(false);
+            render();
+            toast.success('已恢复高级默认设置');
+          }),
         ]),
       ],
     },
   ];
+
+  // 兼容历史分类 id / 无效值
+  if (!categories.some((c) => c.id === activeTab)) activeTab = 'appearance';
+
+  const persistTab = (id) => {
+    try { localStorage.setItem(SETTINGS_TAB_KEY, id); } catch (err) { /* 隐私模式忽略 */ }
+  };
+
+  let searchQuery = '';
+  const searchInput = el('input', {
+    class: 'settings-search-input',
+    type: 'search',
+    placeholder: '搜索设置项，例如：提示条、动画、隐私、快捷键',
+    'aria-label': '搜索设置项',
+  });
+  searchInput.addEventListener('input', () => {
+    searchQuery = searchInput.value.trim().toLowerCase();
+    if (searchQuery) {
+      const matched = categories.filter((c) => matchesCategory(c, searchQuery));
+      if (matched.length && !matched.some((c) => c.id === activeTab)) {
+        activeTab = matched[0].id;
+        persistTab(activeTab);
+      }
+    }
+    render();
+  });
+  const searchWrap = el('div', { class: 'settings-search' }, [searchInput]);
 
   const nav = el('nav', { class: 'settings-nav' });
   const content = el('div', { class: 'settings-content' });
@@ -489,19 +993,36 @@ export function renderSettings(container) {
 
   function render() {
     const prefs = getUiPrefs();
-    const current = categories.find((c) => c.id === activeTab) || categories[0];
+    const visibleCategories = searchQuery
+      ? categories.filter((c) => matchesCategory(c, searchQuery))
+      : categories;
+    let current = categories.find((c) => c.id === activeTab) || categories[0];
+    if (searchQuery && visibleCategories.length
+      && !visibleCategories.some((c) => c.id === current.id)) {
+      activeTab = visibleCategories[0].id;
+      current = visibleCategories[0];
+      persistTab(activeTab);
+    }
 
     nav.innerHTML = '';
-    categories.forEach((cat) => {
+    if (!visibleCategories.length) {
+      nav.appendChild(el('div', { class: 'settings-search-empty' }, '没有匹配的设置项'));
+    }
+    visibleCategories.forEach((cat) => {
+      const changed = countCategoryChanges(cat.id);
       nav.appendChild(el('button', {
         class: 'settings-nav-item' + (cat.id === current.id ? ' active' : ''),
         onClick: () => {
           activeTab = cat.id;
+          persistTab(cat.id);
           render();
         },
       }, [
         el('span', { class: 'settings-nav-icon' }, cat.icon),
         el('span', { class: 'settings-nav-label' }, cat.label),
+        changed > 0
+          ? el('span', { class: 'settings-nav-badge', title: `已改动 ${changed} 项` }, String(changed))
+          : null,
       ]));
     });
 
@@ -516,7 +1037,7 @@ export function renderSettings(container) {
 
   render();
   container.innerHTML = '';
-  container.appendChild(el('div', { class: 'settings-page' }, body));
+  container.appendChild(el('div', { class: 'settings-page' }, [searchWrap, body]));
   return () => {
     // 离开设置页时同样要解绑快捷键采集与提权结果监听
     if (editorCleanup) { editorCleanup(); editorCleanup = null; }

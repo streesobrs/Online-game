@@ -4,12 +4,15 @@
  * - 本次页面访问只检查/弹出一次，切换路由不会重复弹
  */
 import { el } from '../../utils/dom.js';
-import { mdToHtml } from '../../utils/md.js';
 import { modal } from '../../components/modal.js';
 import { api } from '../../core/api.js';
 import { store } from '../../core/store.js';
 import { eventBus } from '../../core/eventBus.js';
 import { go } from '../../core/router.js';
+import { loadCss } from '../../core/lazyCss.js';
+
+// 公告弹窗确实要弹出时才动态加载 markdown 渲染与公告样式
+let mdToHtml = null;
 
 let status = 'idle'; // idle | loading | done
 let queued = false;
@@ -112,6 +115,11 @@ async function tryShowPopup() {
     // 无论有没有需要弹的公告，本次访问都只检查一次
     status = 'done';
     if (popupList.length) {
+      const [mdMod] = await Promise.all([
+        import('../../utils/md.js'),
+        loadCss('./src/features/announcements/styles.css'),
+      ]);
+      mdToHtml = mdMod.mdToHtml;
       pendingPopupList = popupList;
       showPendingPopup();
     }

@@ -17,6 +17,7 @@ import { el } from '../../utils/dom.js';
 import { toast } from '../../components/toast.js';
 import { modal } from '../../components/modal.js';
 import { store } from '../../core/store.js';
+import { ensureConnected } from '../../core/socket.js';
 import { avatarEl } from '../../utils/avatar.js';
 import { titleBadge, applyGlobalAppearance } from '../../utils/cosmetics.js';
 import { isTestMode } from '../../utils/features.js';
@@ -1210,7 +1211,7 @@ export function renderShop(container) {
   function buyItem(item) {
     const userId = currentUserId();
     if (!userId) { toast.warn('请先登录'); return; }
-    if (!store.get('socketConnected')) { toast.error('未连接服务器'); return; }
+    if (!ensureConnected()) { toast.warn('连接已断开，正在重新连接，请稍后重试'); return; }
     if (item.vipOnly && !vipCanUse(item)) {
       toast.warn('该商品为 VIP 专享，请先开通对应会员');
       openCategory('vip');

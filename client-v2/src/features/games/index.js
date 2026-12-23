@@ -18,7 +18,7 @@
  */
 import { el } from '../../utils/dom.js';
 import { toast } from '../../components/toast.js';
-import { emit, socket } from '../../core/socket.js';
+import { emit, socket, ensureConnected } from '../../core/socket.js';
 import { api } from '../../core/api.js';
 import { store } from '../../core/store.js';
 import { eventBus } from '../../core/eventBus.js';
@@ -28,6 +28,7 @@ import { startGameActivity, stopGameActivity } from '../../core/activity.js';
 import { setShortcutsSuppressed } from '../../utils/shortcut.js';
 import { startGameTour, startSnakeTour } from '../../components/onboarding.js';
 import { registerScopeHandler, getBinding, formatCombo } from '../../core/shortcuts.js';
+import { loadCss } from '../../core/lazyCss.js';
 
 const GAME_MAP = Object.fromEntries(GAMES.map((g) => [g.id, g]));
 // 单机游戏：独立页面入口（不做联机/AI 匹配）
@@ -999,7 +1000,7 @@ export function renderGames(container) {
   function startMatch() {
     if (state.isMatching) return;
     if (state.reconnectGame) { toast.warn('存在未完成的对局，请先继续或放弃'); return; }
-    if (!store.get('socketConnected')) { toast.error('未连接服务器'); return; }
+    if (!ensureConnected()) { toast.warn('连接已断开，正在重新连接，请稍后重试'); return; }
     if (!store.get('user')) { toast.error('请先登录'); return; }
     state.isMatching = true;
     renderMain();
@@ -1009,7 +1010,7 @@ export function renderGames(container) {
   /** 斗地主：匹配在大厅内完成，成功后跳转到牌桌页 */
   function startDDZMatch() {
     if (state.isMatching) return;
-    if (!store.get('socketConnected')) { toast.error('未连接服务器'); return; }
+    if (!ensureConnected()) { toast.warn('连接已断开，正在重新连接，请稍后重试'); return; }
     if (!store.get('user')) { toast.error('请先登录'); return; }
     state.selectedGame = 'doudizhu';
     state.isMatching = true;
@@ -1023,13 +1024,13 @@ export function renderGames(container) {
   function startDDZEarly() {
     if (!state.isMatching || state.selectedGame !== 'doudizhu') return;
     if (state.ddzEarlyPending) return;
-    if (!store.get('socketConnected')) { toast.error('未连接服务器'); return; }
+    if (!ensureConnected()) { toast.warn('连接已断开，正在重新连接，请稍后重试'); return; }
     state.ddzEarlyPending = true;
     renderMain();
     toast.info('正在为你分配 AI 对手，即将进入对局…');
     if (!emit('ddz_start_early')) {
       state.ddzEarlyPending = false;
-      toast.error('未连接服务器');
+      toast.warn('连接已断开，正在重新连接，请稍后重试');
       renderMain();
     }
   }
@@ -1101,9 +1102,10 @@ export function renderGames(container) {
     const discardBtn = el('button', { class: 'btn btn-secondary games-cta' }, '🚪 放弃对局');
     discardBtn.addEventListener('click', () => {
       if (!store.get('socketConnected')) {
-        // socket 未连接时 discard 事件会被 socket 层丢弃，标记待放弃，重连后自动重发
+        // 未连接时标记待放弃，立即触发重连，连接恢复后自动重发
         pendingDiscard = true;
-        toast.error('未连接服务器，重连后将自动放弃对局');
+        ensureConnected();
+        toast.warn('连接已断开，正在重新连接，恢复后将自动放弃对局');
         return;
       }
       emit('discard_current_game');
@@ -1169,7 +1171,10 @@ export function renderGames(container) {
     mainEl.innerHTML = '';
 
     try {
-      const mod = await import(`../ai-battle/play.js`);
+      const [mod] = await Promise.all([
+        import(`../ai-battle/play.js`),
+        loadCss('./src/features/ai-battle/styles.css'),
+      ]);
       const container = el('div', { class: 'games-play-area' });
       mainEl.append(container);
       pageEl.classList.add('is-playing');
@@ -1368,8 +1373,20 @@ export function renderGames(container) {
       'snake': 'renderSnake',
     }[gameId];
 
+    // 各棋种/贪吃蛇的专属样式按需加载，只在真正进入该游戏时才请求
+    const gameCssPath = {
+      'gobang': './src/games/gobang/styles.css',
+      'go': './src/games/go/styles.css',
+      'chinese-chess': './src/games/chinese-chess/styles.css',
+      'snake': './src/games/snake/styles.css',
+    }[gameId];
+
     try {
-      const mod = await import(gameModulePath);
+      const [mod] = await Promise.all([
+        import(gameModulePath),
+        loadCss(gameCssPath),
+        loadCss('./src/games/panels.css'),
+      ]);
       const container = el('div', { class: 'games-play-area' });
       mainEl.innerHTML = '';
       mainEl.append(container);

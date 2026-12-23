@@ -14,43 +14,15 @@
   <link rel="stylesheet" href="./src/styles/markdown.css">
   <!-- 响应式适配（放最后，覆盖各模块样式） -->
   <link rel="stylesheet" href="./src/styles/responsive.css">
-  <!-- 游戏专属样式（随模块新增） -->
-  <link rel="stylesheet" href="./src/games/gobang/styles.css">
-  <link rel="stylesheet" href="./src/games/go/styles.css">
-  <link rel="stylesheet" href="./src/games/chinese-chess/styles.css">
-  <link rel="stylesheet" href="./src/games/snake/styles.css">
-  <link rel="stylesheet" href="./src/games/match3/styles.css">
-  <link rel="stylesheet" href="./src/games/train3d/styles.css">
-  <link rel="stylesheet" href="./src/games/survivors/styles.css">
-  <link rel="stylesheet" href="./src/games/doudizhu/styles.css">
-  <link rel="stylesheet" href="./src/games/panels.css">
-  <!-- 功能模块样式 -->
-  <link rel="stylesheet" href="./src/features/games/styles.css">
+  <!-- 常驻全局样式：悬浮聊天坞与头像等任意页面都会用到的模块 -->
   <link rel="stylesheet" href="./src/features/chat/styles.css">
-  <link rel="stylesheet" href="./src/features/friends/styles.css">
-  <link rel="stylesheet" href="./src/features/achievements/styles.css">
-  <link rel="stylesheet" href="./src/features/leaderboard/styles.css">
-  <link rel="stylesheet" href="./src/features/ai-battle/styles.css">
-  <link rel="stylesheet" href="./src/features/spectate/styles.css">
-  <link rel="stylesheet" href="./src/features/puzzle/styles.css">
-  <link rel="stylesheet" href="./src/features/shop/styles.css">
-  <link rel="stylesheet" href="./src/features/profile/styles.css">
-  <link rel="stylesheet" href="./src/features/player/styles.css">
-  <link rel="stylesheet" href="./src/features/feedback/styles.css">
-  <link rel="stylesheet" href="./src/features/announcements/styles.css">
-  <link rel="stylesheet" href="./src/features/themes/styles.css">
-  <link rel="stylesheet" href="./src/features/settings/styles.css">
   <link rel="stylesheet" href="./src/features/online-players/styles.css">
-  <link rel="stylesheet" href="./src/features/admin/styles.css">
-  <!-- 引导式登录页 + 登录后新手引导 -->
-  <link rel="stylesheet" href="./src/features/auth/styles.css">
-  <link rel="stylesheet" href="./src/components/onboarding.css">
+  <!-- 其余样式（各页面 / 游戏 / 弹窗 / 登录页 / 主题）均由 core/lazyCss.js 按需加载，未用到就不请求 -->
   <!-- 入口关键依赖预加载：消除 main.js → 依赖模块 的发现瀑布 -->
   <link rel="modulepreload" href="./src/core/api.js">
   <link rel="modulepreload" href="./src/core/socket.js">
   <link rel="modulepreload" href="./src/core/router.js">
   <link rel="modulepreload" href="./src/features/themes/index.js">
-  <link rel="modulepreload" href="./src/features/games/index.js">
   <link rel="modulepreload" href="./src/features/chat/index.js">
   <link rel="modulepreload" href="./src/features/achievements/index.js">
   <!-- 动态主题 CSS 由 src/features/themes/index.js 运行时注入（<style id="theme-dynamic-css">） -->

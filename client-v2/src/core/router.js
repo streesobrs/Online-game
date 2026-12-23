@@ -79,7 +79,10 @@ export function go(id) {
 
 /** 处理 hash 变化 */
 function handleHashChange() {
-  const hash = window.location.hash.slice(2);
+  // 支持 #/feedback?tab=changelog 这类带查询参数的 hash：路由 id 只取 ? 之前的部分，
+  // 查询参数保留在 location.hash 里供页面自行读取（如帮助/反馈页的 Tab 定位）
+  const rawHash = window.location.hash.slice(2);
+  const hash = rawHash.split('?')[0];
   // 没有 hash（直接打开站点）时走设置页里选的「启动页」
   let id = hash || getStartPage();
 

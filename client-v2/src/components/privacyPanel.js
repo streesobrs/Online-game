@@ -7,10 +7,11 @@ import { PRIVACY_OPTIONS } from '../data/privacyOptions.js';
 /**
  * 按 PRIVACY_OPTIONS 生成开关行，改动直接写回 toggles
  * @param {Record<string, boolean>} toggles - 会被就地修改
+ * @param {Array} [options] - 只渲染其中一部分选项（设置页按小类分组时用）
  * @returns {HTMLElement[]}
  */
-export function buildPrivacyRows(toggles) {
-  return PRIVACY_OPTIONS.map((opt) => {
+export function buildPrivacyRows(toggles, options = PRIVACY_OPTIONS) {
+  return options.map((opt) => {
     const row = el('div', { class: 'privacy-row' }, [
       el('div', { class: 'privacy-row-label' }, [
         el('span', { class: 'privacy-row-name' }, opt.label),

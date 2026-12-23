@@ -804,7 +804,7 @@ select:focus {
     max-width: 84vw;
     padding: 16px;
     box-sizing: border-box;
-    overflow-y: auto;
+    overflow: hidden;
     background: var(--theme-nav-bg, #fff);
     box-shadow: -8px 0 32px rgba(15, 23, 42, 0.18);
     transform: translateX(100%);
@@ -881,23 +881,99 @@ select:focus {
     color: var(--text-secondary, #718096);
 }
 
+/* 快捷切换主题：面板账号区下方的一排主题色圆点 */
+.nav-drawer-theme {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--theme-nav-btn-bg, #f7fafc);
+}
+
+.nav-drawer-theme-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #718096);
+    white-space: nowrap;
+}
+
+.nav-drawer-theme-list {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.nav-drawer-theme-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: 50%;
+    background: var(--swatch, #e2e8f0);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.nav-drawer-theme-btn:hover {
+    transform: scale(1.08);
+}
+
+.nav-drawer-theme-btn.active {
+    border-color: var(--theme-primary, #6366f1);
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.18);
+}
+
 .nav-drawer-section {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 .nav-drawer-section-title {
+    flex-shrink: 0;
     font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary, #718096);
     padding-left: 4px;
 }
 
+/* 只有中间导航列表滚动：顶部账号区和底部「返回旧版客户端」固定 */
 .nav-drawer-list {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 2px;
+    /* 隐藏抽屉内部滚动条（仍可滚轮 / 触摸滑动），避免粗灰条破坏面板观感 */
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.nav-drawer-list::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+}
+
+.nav-drawer-head,
+.nav-drawer-account,
+.nav-drawer-legacy {
+    flex-shrink: 0;
 }
 
 .nav-drawer-item {
@@ -949,6 +1025,19 @@ select:focus {
 
 .nav-drawer-item__badge.hidden {
     display: none;
+}
+
+/* 底部固定入口：设置 / 后台管理 */
+.nav-drawer-fixed {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.nav-drawer-fixed .nav-drawer-item {
+    flex: 1 1 0;
+    justify-content: center;
+    border: 1px solid var(--theme-border-color, #e2e8f0);
 }
 
 .nav-drawer-legacy {
@@ -1007,4 +1096,24 @@ select:focus {
     border-radius: 8px;
     vertical-align: middle;
     white-space: nowrap;
+}
+
+/* ---- 界面偏好落到 body 上的全局开关（设置页样式改为按需加载后，这些规则必须常驻） ---- */
+/* 悬浮聊天坞：按钮与展开面板都直接挂在 body 上 */
+body.hide-float-dock .float-dock-btn,
+body.hide-float-dock .float-dock-panel {
+    display: none !important;
+}
+
+/* 好友申请红点（顶部导航 / 全局抽屉共用） */
+body.hide-friend-badge .nav-btn__badge,
+body.hide-friend-badge .nav-drawer-item__badge {
+    display: none !important;
+}
+
+/* 棋盘最后一步标记（五子棋 / 围棋 / 象棋） */
+body.hide-last-move .gobang-cell.last-move::before,
+body.hide-last-move .go-cell.last-move::before,
+body.hide-last-move .chess-intersection.last-move::before {
+    display: none !important;
 }

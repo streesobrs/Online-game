@@ -235,6 +235,54 @@ export const GAMES = GAME_META;
 /** 派生：全部功能（按 order 排序） */
 export const FEATURES = NAV_ITEMS.filter((i) => i.type === 'feature').sort((a, b) => a.order - b.order);
 
+/** 侧边栏（全局抽屉）入口分组：设置页开关与抽屉渲染共用同一份清单（固定入口见 getDrawerFixedItems） */
+export const DRAWER_ITEM_GROUPS = [
+  { title: '游戏', items: ['games', 'gobang', 'go', 'chinese-chess', 'snake', 'match3', 'train3d', 'survivors', 'doudizhu'] },
+  { title: '社交', items: ['announcements', 'friends', 'chat'] },
+  { title: '辅助', items: ['leaderboard', 'spectate', 'puzzle', 'achievements', 'feedback', 'codex', 'survivor-codex'] },
+  { title: '账号与消费', items: ['shop', 'profile'] },
+  { title: '设置', items: ['themes', 'shortcuts'] },
+];
+
+/** 游戏入口补充元数据（棋种没有独立 NAV_ITEMS，从 GAME_META 取不到统一展示名） */
+const GAME_ENTRY_META = {
+  gobang: { icon: '⚫', name: '五子棋' },
+  go: { icon: '⚪', name: '围棋' },
+  'chinese-chess': { icon: '♟', name: '中国象棋' },
+  snake: { icon: '🐍', name: '贪吃蛇' },
+};
+
+/**
+ * 侧边栏（全局抽屉）全部可选入口（按分组排序）
+ * @param {{includeAdmin?: boolean}} [opts] - 是否包含管理员专属入口
+ * @returns {Array<{id:string, icon:string, name:string, group:string}>}
+ */
+export function getDrawerItems({ includeAdmin = false } = {}) {
+  const result = [];
+  DRAWER_ITEM_GROUPS.forEach((group) => {
+    group.items.forEach((id) => {
+      const navMeta = findItem(id);
+      const gameMeta = GAME_ENTRY_META[id]
+        || (GAME_META.find((g) => g.id === id) || null);
+      const icon = gameMeta?.icon || navMeta?.icon || '•';
+      const name = gameMeta?.name || navMeta?.name || id;
+      result.push({ id, icon, name, group: group.title });
+    });
+  });
+  return result;
+}
+
+/**
+ * 侧边栏底部固定入口（不随列表滚动，也不可隐藏）
+ * @param {{includeAdmin?: boolean}} [opts]
+ * @returns {Array<{id:string, icon:string, name:string}>}
+ */
+export function getDrawerFixedItems({ includeAdmin = false } = {}) {
+  const items = [{ id: 'settings', icon: '⚙️', name: '设置' }];
+  if (includeAdmin) items.push({ id: 'admin', icon: '🛠️', name: '后台管理' });
+  return items;
+}
+
 /**
  * 按 id 查找导航项
  * @param {string} id

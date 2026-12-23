@@ -9,6 +9,7 @@ import { store } from '../../core/store.js';
 import { go } from '../../core/router.js';
 import { el, viewRoot } from '../../utils/dom.js';
 import { modal } from '../../components/modal.js';
+import { loadCss } from '../../core/lazyCss.js';
 
 const GAME_ORDER = ['gobang', 'chinese-chess', 'go', 'snake', 'match3', 'doudizhu', 'survivors'];
 const GAME_CONFIG = {
@@ -122,9 +123,11 @@ const achievementsViews = new Set();
  * 模块级常驻：成就解锁通知（任务 4.2.2，对齐 v1 showAchievementUnlockModal）
  * 对局/任务结算后服务端发 achievements_unlocked { achievements: [...] }，任意视图弹窗展示。
  */
-eventBus.on('achievement:unlocked', (data) => {
+eventBus.on('achievement:unlocked', async (data) => {
   const list = Array.isArray(data.achievements) ? data.achievements : [];
   if (list.length === 0) return;
+  // 成就样式只在真正弹出解锁提示（或打开成就页）时才加载
+  await loadCss('./src/features/achievements/styles.css');
   const contentEl = el('div', { class: 'ach-unlock-content' }, [
     el('div', { class: 'ach-unlock-item', 'data-head': '' }, [
       el('div', { class: 'ach-unlock-item-icon' }, '🎉'),

@@ -3,7 +3,7 @@
  * 右侧贴边把手（半露头像，可上下拖动并记忆位置）→ 点开滑出面板。
  * 面板内容 = 账号信息 + 导航快捷入口，用来替代右上角的悬浮账号条（传统导航栏保留）。
  */
-import { FEATURES } from '../data/navItems.js';
+import { getDrawerItems, getDrawerFixedItems } from '../data/navItems.js';
 import { handleNavClick, isActive, go } from '../core/router.js';
 import { registerScopeHandler } from '../core/shortcuts.js';
 import { store } from '../core/store.js';
@@ -14,6 +14,9 @@ import { api } from '../core/api.js';
 import * as auth from '../core/auth.js';
 import * as login from '../features/auth/login.js';
 import { avatarNode } from '../utils/avatar.js';
+import {
+  getCurrentTheme, getThemeList, applyTheme, ensureThemesLoaded,
+} from '../features/themes/index.js';
 
 /** 把手纵向位置（px）的存储键 */
 const HANDLE_TOP_KEY = 'navDrawerHandleTop';
@@ -40,6 +43,8 @@ export function renderNavDrawer(container) {
 
   /** 是否展开 */
   let open = false;
+  /** 是否已销毁（异步回调里避免重绘已移除的面板） */
+  let destroyed = false;
 
   const setOpen = (v) => {
     open = typeof v === 'boolean' ? v : !open;
@@ -67,6 +72,15 @@ export function renderNavDrawer(container) {
   }
 
   // ---- 面板：账号区 ----
+  // 账号概览数据按用户缓存：切换主题/开关设置会重绘抽屉面板，不应每次都请求一次 profile 接口
+  let accountCache = null; // { userId, data }
+
+  function applyAccountStats(levelEl, expEl, coinEl, d) {
+    levelEl.textContent = `Lv.${d?.profile?.level ?? 1}`;
+    expEl.textContent = `${d?.profile?.exp ?? 0} EXP`;
+    coinEl.textContent = `💎 ${d?.currency ?? 0}`;
+  }
+
   function buildAccount(userId) {
     if (!userId) {
       return el('div', { class: 'nav-drawer-account guest' }, [
@@ -84,15 +98,20 @@ export function renderNavDrawer(container) {
     const expEl = el('span', { class: 'account-exp' }, '… EXP');
     const coinEl = el('span', { class: 'account-starcoins' }, '💎 …');
 
-    api.profile.get(userId)
-      .then((res) => {
-        const d = res?.data;
-        if (!d) return;
-        levelEl.textContent = `Lv.${d.profile?.level ?? 1}`;
-        expEl.textContent = `${d.profile?.exp ?? 0} EXP`;
-        coinEl.textContent = `💎 ${d.currency ?? 0}`;
-      })
-      .catch(() => { });
+    if (accountCache && accountCache.userId === userId) {
+      // 已有缓存：直接填数据，不再发请求
+      applyAccountStats(levelEl, expEl, coinEl, accountCache.data);
+    } else {
+      const requestUserId = userId;
+      api.profile.get(requestUserId)
+        .then((res) => {
+          const d = res?.data;
+          if (!d) return;
+          accountCache = { userId: requestUserId, data: d };
+          applyAccountStats(levelEl, expEl, coinEl, d);
+        })
+        .catch(() => { });
+    }
 
     return el('div', { class: 'nav-drawer-account' }, [
       el('div', { class: 'nav-drawer-user' }, [
@@ -109,14 +128,35 @@ export function renderNavDrawer(container) {
     ]);
   }
 
+  // ---- 面板：快捷切换主题 ----
+  function buildThemeSwitcher() {
+    const currentId = getCurrentTheme();
+    const list = getThemeList();
+    const active = list.find((t) => t.id === currentId);
+    return el('div', { class: 'nav-drawer-theme' }, [
+      el('span', { class: 'nav-drawer-theme-label', title: active?.name ? `当前主题：${active.name}` : '主题' }, '🎨 主题'),
+      el('div', { class: 'nav-drawer-theme-list' }, list.map((theme) => el('button', {
+        class: 'nav-drawer-theme-btn' + (theme.id === currentId ? ' active' : ''),
+        type: 'button',
+        title: theme.name,
+        'aria-label': `切换到主题：${theme.name}`,
+        'data-theme-id': theme.id,
+        style: `--swatch:${theme.preview || '#3498db'};`,
+        onClick: async () => {
+          if (theme.id === getCurrentTheme()) return;
+          await applyTheme(theme.id);
+          renderPanel();
+        },
+      }, theme.icon || '🎨'))),
+    ]);
+  }
+
   // ---- 面板：主导航 ----
   function buildNav() {
     // 侧边栏显示哪些入口由设置页「侧边栏菜单」决定（ui-drawer-hidden 记录被隐藏的 id）
     const hidden = new Set(getUiPrefs().drawerHidden);
-    const items = [{ id: 'games', name: '游戏', icon: '🎮' }, ...FEATURES.filter((i) => !i.inProfile)]
+    const items = getDrawerItems({ includeAdmin: isAdminAccount() })
       .filter((i) => !hidden.has(i.id));
-    // 后台入口：与顶部导航一致，仅管理员可见（窄屏顶部导航不展示该按钮）
-    if (isAdminAccount()) items.push({ id: 'admin', name: '后台管理', icon: '🛠️' });
     return items.map((item) => el('button', {
       class: `nav-drawer-item${isActive(item.id) ? ' active' : ''}`,
       'data-nav': item.id,
@@ -134,6 +174,22 @@ export function renderNavDrawer(container) {
     ]));
   }
 
+  /** 底部固定入口：设置（+ 管理员的后台管理），不随导航列表滚动 */
+  function buildFixedNav() {
+    return getDrawerFixedItems({ includeAdmin: isAdminAccount() }).map((item) => el('button', {
+      class: `nav-drawer-item nav-drawer-item--fixed${isActive(item.id) ? ' active' : ''}`,
+      'data-nav': item.id,
+      type: 'button',
+      onClick: () => {
+        setOpen(false);
+        handleNavClick(item.id);
+      },
+    }, [
+      el('span', { class: 'nav-drawer-item__icon' }, item.icon),
+      el('span', { class: 'nav-drawer-item__name' }, item.name),
+    ]));
+  }
+
   /** 好友申请红点：有待处理申请时亮起 */
   function updateFriendBadge(count) {
     const badge = panel.querySelector('[data-nav="friends"] .nav-drawer-item__badge');
@@ -142,6 +198,9 @@ export function renderNavDrawer(container) {
     badge.textContent = n > 9 ? '9+' : String(n);
     badge.classList.toggle('hidden', n <= 0);
   }
+
+  /** 主题列表可能还没从服务端拉完：拉完后重绘一次，避免只显示默认主题 */
+  let themesSynced = false;
 
   /** 整体重渲染面板 */
   function renderPanel() {
@@ -152,14 +211,23 @@ export function renderNavDrawer(container) {
         el('button', { class: 'nav-drawer-close', type: 'button', title: '收起', onClick: () => setOpen(false) }, '✕'),
       ]),
       buildAccount(currentUserId()),
+      buildThemeSwitcher(),
       el('div', { class: 'nav-drawer-section' }, [
         el('div', { class: 'nav-drawer-section-title' }, '导航'),
         el('div', { class: 'nav-drawer-list' }, buildNav()),
       ]),
+      el('div', { class: 'nav-drawer-fixed' }, buildFixedNav()),
       el('a', { class: 'nav-drawer-legacy', href: '/', title: '切换回旧版客户端' }, '🕰️ 返回旧版客户端'),
     );
     // 导航项是重建的，重建后按当前申请数补齐红点
     updateFriendBadge(store.get('friendRequestCount'));
+
+    if (getThemeList().length <= 1 && !themesSynced) {
+      themesSynced = true;
+      ensureThemesLoaded().then(() => {
+        if (!destroyed) renderPanel();
+      });
+    }
   }
 
   // ---- 把手拖动：沿右边缘上下移动，位置记忆 ----
@@ -246,6 +314,8 @@ export function renderNavDrawer(container) {
   initTop();
 
   const unsubscribeUser = store.subscribe('user', () => {
+    // 登录态变化（切换账号/退出/提权）时清空账号缓存
+    accountCache = null;
     renderHandle();
     renderPanel();
   });
@@ -264,6 +334,7 @@ export function renderNavDrawer(container) {
   window.addEventListener('ui:prefs-changed', onPrefsChanged);
 
   return () => {
+    destroyed = true;
     unsubscribeUser();
     unsubscribeView();
     unsubscribeBadge();

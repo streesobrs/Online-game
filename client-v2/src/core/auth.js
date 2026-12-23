@@ -94,13 +94,27 @@ export function initAuth() {
   const token = getToken();
   if (token) store.set('token', token);
 
+  // 区分「刷新/首次进入自动登录」和「断线重连恢复登录」：
+  // 刷新页面带 token 自动登录提示“登录成功”；断线/挂机后重连恢复提示“已恢复登录”。
+  let connectedOnce = false;
+  let pendingReconnect = false;
+  eventBus.on('socket:connect', () => {
+    if (connectedOnce) pendingReconnect = true;
+    connectedOnce = true;
+  });
+
   // 监听登录结果（账号登录 / 游客登录 / 自动登录统一走这里）
   eventBus.on('user:loginResult', (data) => {
+    const autoLogin = /自动登录/.test(data?.message || '');
     if (handleLoginSuccess(data)) {
-      toast.success('登录成功');
-    } else if (data?.message) {
-      toast.error(data.message);
-      localStorage.removeItem(TOKEN_KEY);
+      toast.success(autoLogin && pendingReconnect ? '已恢复登录' : '登录成功');
+      pendingReconnect = false;
+    } else {
+      pendingReconnect = false;
+      if (data?.message) {
+        toast.error(data.message);
+        localStorage.removeItem(TOKEN_KEY);
+      }
     }
   });
 

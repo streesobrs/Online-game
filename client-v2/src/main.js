@@ -23,13 +23,11 @@ import { applyNavMode, getNavPrefs, setNavPrefs } from './layouts/mode.js';
 import { applyUiPrefs } from './core/prefs.js';
 import { viewRoot } from './utils/dom.js';
 import * as login from './features/auth/login.js';
-import { renderLoginPage } from './features/auth/login-page.js';
-import { renderGames } from './features/games/index.js';
 import { renderChat, initFloatingChat } from './features/chat/index.js';
-import { startOnboardingIfNeeded } from './components/onboarding.js';
 import { initAnnouncementPopup } from './features/announcements/popup.js';
 import { initUpdatePopup } from './features/announcements/update-popup.js';
 import { initQuickFeedback } from './core/quickFeedback.js';
+import { loadCssList } from './core/lazyCss.js';
 // 成就模块顶层注册了「成就解锁弹窗」的常驻监听：任何对局结算都可能触发，
 // 不能等打开个人中心的成就 Tab 才加载（否则弹窗永远不出现）
 import './features/achievements/index.js';
@@ -70,13 +68,44 @@ applyUiPrefs();
 initSystemEvents();
 
 /**
- * 路由懒加载（5.2.1 首屏优化）
- * 首次进入视图时才动态 import 对应模块，import 失败时不阻断路由切换
+ * 路由对应的按需样式表：首次进入该视图时才请求，未打开的页面不再首屏全量加载。
+ * （常驻全局样式仍保留在 index.html：聊天悬浮坞、成就弹窗、公告弹窗、头像、登录页）
  */
-function lazyView(path, exportName) {
+const ROUTE_CSS = {
+  // 游戏大厅只加载大厅自身样式；AI 对战 / 棋盘面板 / 新手引导样式在真正用到时再加载
+  games: ['./src/features/games/styles.css'],
+  friends: ['./src/features/friends/styles.css'],
+  match3: ['./src/games/match3/styles.css'],
+  train3d: ['./src/games/train3d/styles.css'],
+  survivors: ['./src/games/match3/styles.css', './src/games/survivors/styles.css'],
+  'survivor-codex': ['./src/games/match3/styles.css', './src/games/survivors/styles.css'],
+  doudizhu: ['./src/games/doudizhu/styles.css'],
+  codex: ['./src/games/match3/styles.css'],
+  leaderboard: ['./src/features/leaderboard/styles.css'],
+  spectate: ['./src/features/spectate/styles.css'],
+  puzzle: ['./src/features/puzzle/styles.css'],
+  feedback: ['./src/features/feedback/styles.css'],
+  announcements: ['./src/features/announcements/styles.css'],
+  profile: [
+    './src/features/profile/styles.css',
+    './src/features/themes/styles.css',
+    './src/features/achievements/styles.css',
+  ],
+  shop: ['./src/features/shop/styles.css'],
+  settings: ['./src/features/settings/styles.css'],
+  admin: ['./src/features/admin/styles.css'],
+  player: ['./src/features/player/styles.css'],
+  login: ['./src/features/auth/styles.css'],
+};
+
+/**
+ * 路由懒加载（5.2.1 首屏优化）
+ * 首次进入视图时才动态 import 对应模块并加载对应样式，失败时不阻断路由切换
+ */
+function lazyView(path, exportName, css = []) {
   return async () => {
     try {
-      const mod = await import(path);
+      const [mod] = await Promise.all([import(path), loadCssList(css)]);
       const render = mod[exportName];
       if (typeof render === 'function') render(viewRoot());
     } catch (err) {
@@ -87,35 +116,35 @@ function lazyView(path, exportName) {
 
 // 3. 注册业务视图路由
 // 统一游戏大厅（整合联机匹配 + AI对战 + 4 棋种）
-registerRoute('games', () => renderGames(viewRoot()));
+registerRoute('games', lazyView('./features/games/index.js', 'renderGames', ROUTE_CSS.games));
 registerRoute('chat', () => renderChat(viewRoot()));
 
 // 其余视图按需懒加载
 // 已迁移模块（成就/商城/主题）不再注册独立路由，旧路由经 ROUTE_ALIASES 重定向到个人资料页对应 Tab
 // 快捷键已迁到设置页，旧路由 #/shortcuts 重定向到设置页的「快捷键」分类
-registerRoute('friends', lazyView('./features/friends/index.js', 'renderFriends'));
-registerRoute('match3', lazyView('./games/match3/index.js', 'renderMatch3'));
+registerRoute('friends', lazyView('./features/friends/index.js', 'renderFriends', ROUTE_CSS.friends));
+registerRoute('match3', lazyView('./games/match3/index.js', 'renderMatch3', ROUTE_CSS.match3));
 // 3D 火车驾驶（单机游戏，入口在统一游戏大厅「单机游戏」Tab）
-registerRoute('train3d', lazyView('./games/train3d/index.js', 'renderTrain3d'));
+registerRoute('train3d', lazyView('./games/train3d/index.js', 'renderTrain3d', ROUTE_CSS.train3d));
 // 刷怪肉鸽（单机测试版 Demo，入口在统一游戏大厅）
-registerRoute('survivors', lazyView('./games/survivors/index.js', 'renderSurvivors'));
+registerRoute('survivors', lazyView('./games/survivors/index.js', 'renderSurvivors', ROUTE_CSS.survivors));
 // 刷怪肉鸽 · 图鉴与养成（局外天赋 + 强化 / 元素 / 怪物图鉴）：站点级整页，游戏内则走图鉴模态框
-registerRoute('survivor-codex', lazyView('./games/survivors/codex-page.js', 'renderSurvivorCodexPage'));
+registerRoute('survivor-codex', lazyView('./games/survivors/codex-page.js', 'renderSurvivorCodexPage', ROUTE_CSS['survivor-codex']));
 // 斗地主（3 人联机 + AI 补位，入口在统一游戏大厅）
-registerRoute('doudizhu', lazyView('./games/doudizhu/index.js', 'renderDouDiZhu'));
+registerRoute('doudizhu', lazyView('./games/doudizhu/index.js', 'renderDouDiZhu', ROUTE_CSS.doudizhu));
 // 肉鸽图鉴 / 养成：站点级整页入口（大厅 / 任意页面都能开），复用消消乐同一条整页外壳
-registerRoute('codex', lazyView('./games/match3/codex-page.js', 'renderCodexPageView'));
-registerRoute('leaderboard', lazyView('./features/leaderboard/index.js', 'renderLeaderboard'));
-registerRoute('spectate', lazyView('./features/spectate/index.js', 'renderSpectate'));
-registerRoute('puzzle', lazyView('./features/puzzle/index.js', 'renderPuzzle'));
-registerRoute('feedback', lazyView('./features/feedback/index.js', 'renderFeedback'));
-registerRoute('announcements', lazyView('./features/announcements/index.js', 'renderAnnouncements'));
-registerRoute('profile', lazyView('./features/profile/index.js', 'renderProfile'));
-registerRoute('shop', lazyView('./features/shop/index.js', 'renderShop'));
-registerRoute('settings', lazyView('./features/settings/index.js', 'renderSettings'));
-registerRoute('admin', lazyView('./features/admin/index.js', 'renderAdmin'));
-registerRoute('player', lazyView('./features/player/index.js', 'renderPlayerProfile'));
-registerRoute('login', () => renderLoginPage(viewRoot()));
+registerRoute('codex', lazyView('./games/match3/codex-page.js', 'renderCodexPageView', ROUTE_CSS.codex));
+registerRoute('leaderboard', lazyView('./features/leaderboard/index.js', 'renderLeaderboard', ROUTE_CSS.leaderboard));
+registerRoute('spectate', lazyView('./features/spectate/index.js', 'renderSpectate', ROUTE_CSS.spectate));
+registerRoute('puzzle', lazyView('./features/puzzle/index.js', 'renderPuzzle', ROUTE_CSS.puzzle));
+registerRoute('feedback', lazyView('./features/feedback/index.js', 'renderFeedback', ROUTE_CSS.feedback));
+registerRoute('announcements', lazyView('./features/announcements/index.js', 'renderAnnouncements', ROUTE_CSS.announcements));
+registerRoute('profile', lazyView('./features/profile/index.js', 'renderProfile', ROUTE_CSS.profile));
+registerRoute('shop', lazyView('./features/shop/index.js', 'renderShop', ROUTE_CSS.shop));
+registerRoute('settings', lazyView('./features/settings/index.js', 'renderSettings', ROUTE_CSS.settings));
+registerRoute('admin', lazyView('./features/admin/index.js', 'renderAdmin', ROUTE_CSS.admin));
+registerRoute('player', lazyView('./features/player/index.js', 'renderPlayerProfile', ROUTE_CSS.player));
+registerRoute('login', lazyView('./features/auth/login-page.js', 'renderLoginPage', ROUTE_CSS.login));
 
 // 3.1 登录守卫：业务路由需登录；已登录访问登录页重定向回大厅
 setRouteGuard((id) => {
@@ -136,7 +165,10 @@ initUpdatePopup();
 // 4.1 新手引导：进入游戏大厅且已登录时自动触发（覆盖登录页登录 / 自动登录 / 刷新重进）
 store.subscribe('currentView', (id) => {
   if (id === 'games' && store.get('user')) {
-    setTimeout(() => startOnboardingIfNeeded(), 600);
+    setTimeout(async () => {
+      const mod = await import('./components/onboarding.js');
+      mod.startOnboardingIfNeeded();
+    }, 600);
   }
 });
 

@@ -15,13 +15,14 @@ import { handleSessionExpired } from './session.js';
 const io = window.io;
 
 // 连接配置与 v1 一致（不传 token 到 query，token 通过 client_connect 事件发送）
+// 不限制自动重连次数：手机锁屏 / 网络切换后回来时仍能恢复连接并自动恢复登录
 export const socket = io({
   transports: ['websocket', 'polling'],
   autoConnect: true,
   reconnection: true,
-  reconnectionAttempts: 30,
+  reconnectionAttempts: Infinity,
   reconnectionDelay: 1000,
-  reconnectionDelayMax: 5000,
+  reconnectionDelayMax: 10000,
   timeout: 20000,
 });
 
@@ -35,11 +36,20 @@ fetch('/version')
   })
   .catch(() => { });
 
-// 服务端踢人（管理员踢出 / 封禁 / 长时间未活动）会先下发 kicked 再断开，
-// 此时不应自动重连，否则等于把被踢用户又拉回来。
+// 服务端踢人（管理员踢出 / 封禁 / 长时间未活动）会先下发 kicked 再断开。
+// - 管理/封禁类踢出：不应自动重连，否则等于把被踢用户又拉回来
+// - 长时间未活动踢出：不是封禁，允许自动重连并通过 token 恢复登录
 let kickedByServer = false;
-socket.on('kicked', () => {
-  kickedByServer = true;
+let idleKicked = false;
+socket.on('kicked', (data) => {
+  const reason = data?.reason || '';
+  const idle = data?.code === 'inactive' || /长时间未活动/.test(reason);
+  if (idle) {
+    kickedByServer = false;
+    idleKicked = true;
+  } else {
+    kickedByServer = true;
+  }
 });
 
 // 本次 client_connect 携带的 token：用于识别“连接建立后才完成登录”导致的过期旧响应
@@ -76,6 +86,7 @@ socket.on('account_action_result', (data) => {
 socket.on('connect', () => {
   store.set('socketConnected', true);
   kickedByServer = false;
+  idleKicked = false;
   console.log('[Socket] 已连接');
   // 对齐 v1：发送 client_connect（含版本号与 token），
   // 服务端 handleUserConnection 据此绑定账号并置 status='online'，
@@ -97,9 +108,12 @@ socket.on('disconnect', (reason) => {
   // io server disconnect：socket.io 不会自动重连，不手动恢复会导致后续事件被静默丢弃
   // （对局结算上报丢失、界面显示「正在自动重连」却永远连不上）
   if (reason === 'io server disconnect' && !kickedByServer) {
-    setTimeout(() => {
-      if (!socket.connected) socket.connect();
-    }, 500);
+    // 挂机踢出且页面在后台时不立即重连，等用户回到页面 / 再次操作时再恢复，避免后台反复空转重连
+    if (!(idleKicked && document.visibilityState === 'hidden')) {
+      setTimeout(() => {
+        attemptReconnect();
+      }, 500);
+    }
   }
   eventBus.emit('socket:disconnect', reason);
 });
@@ -117,6 +131,49 @@ socket.on('reconnect_failed', () => {
   console.warn('[Socket] 重连失败');
   eventBus.emit('socket:reconnectFailed');
 });
+
+// ===== 断线恢复 =====
+// 手机锁屏 / 切后台 / 网络切换回来时，主动检查并恢复连接（socket.io 的定时重连在后台可能被浏览器节流）
+let lastReconnectTry = 0;
+function attemptReconnect() {
+  if (socket.connected || kickedByServer) return;
+  // socket.active 为 true 表示 socket.io 正在自动重连或已连接，无需干预；
+  // 为 false 说明已停止重连（服务端断开 / 重连次数耗尽），需要手动 connect
+  if (socket.active) return;
+  const now = Date.now();
+  if (now - lastReconnectTry < 1000) return;
+  lastReconnectTry = now;
+  socket.connect();
+}
+
+window.addEventListener('online', attemptReconnect);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') attemptReconnect();
+});
+// 用户回到页面后的首次点击 / 按键也尝试恢复连接（覆盖挂机踢出后直接操作的情况）
+window.addEventListener('pointerdown', attemptReconnect, { capture: true, passive: true });
+window.addEventListener('keydown', attemptReconnect, { capture: true, passive: true });
+
+/**
+ * 交互前检查连接：未连接时立即尝试重连，并返回当前是否已连接。
+ * 供各功能在「未连接服务器」提示前调用，避免只能刷新页面才能恢复。
+ */
+export function ensureConnected() {
+  if (socket.connected) return true;
+  attemptReconnect();
+  return false;
+}
+
+// ===== 在线保活 =====
+// 页面在前台时定时上报活跃，避免只是挂着页面没操作就被服务端判「长时间未活动」踢下线；
+// 页面隐藏 / 锁屏后暂停心跳，交给服务端正常回收，回来后由上面的断线恢复重新登录。
+const KEEPALIVE_INTERVAL = 5 * 60 * 1000;
+setInterval(() => {
+  if (!socket.connected) return;
+  if (document.visibilityState === 'hidden') return;
+  if (!localStorage.getItem('userToken')) return;
+  socket.emit('user_activity');
+}, KEEPALIVE_INTERVAL);
 
 // ===== 业务事件分发（socket.on → eventBus.emit）=====
 const EVENT_MAP = {

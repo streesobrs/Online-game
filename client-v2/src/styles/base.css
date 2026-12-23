@@ -14,6 +14,8 @@ body {
     min-height: 100vh;
     min-height: 100dvh;
     width: 100%;
+    /* 预留滚动条位置：页面内容高度变化导致滚动条出现/消失时，布局不会左右抖动 */
+    scrollbar-gutter: stable;
     /* 横向裁切用 clip：hidden 会让 body 变成滚动容器（另一轴 visible 会被计算为 auto），
        滚轮事件会被 body 吞掉，导致外层页面滚不动。clip 只裁切、不产生滚动容器 */
     overflow-x: clip;

@@ -741,12 +741,13 @@ class UserManager {
   }
 
   // 踢出用户
-  kickUser(accountId, reason = '管理员操作') {
+  // code: 踢出类型（inactive=长时间未活动，可自动重连恢复登录；其余视为管理/封禁类踢出）
+  kickUser(accountId, reason = '管理员操作', code = null) {
     const socket = this.getSocketByAccountId(accountId);
     if (socket) {
-      socket.emit('kicked', { reason });
+      socket.emit('kicked', { reason, code });
       socket.disconnect(true);
-      logger.userAction(accountId, '被踢出', { reason });
+      logger.userAction(accountId, '被踢出', { reason, code });
       return true;
     }
     return false;
@@ -802,7 +803,7 @@ class UserManager {
         setTimeout(() => {
           const userSession = this.onlineUsers.get(accountId);
           if (userSession && userSession.status === 'online') {
-            this.kickUser(accountId, '长时间未活动');
+            this.kickUser(accountId, '长时间未活动', 'inactive');
             logger.info('断开不活跃用户', { accountId, inactivityTime: Math.floor((Date.now() - userSession.lastActivity) / 1000 / 60) });
           }
         }, config.session.inactiveKickDelay); // 30秒后断开

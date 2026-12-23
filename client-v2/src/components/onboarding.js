@@ -15,6 +15,7 @@
 import { el } from '../utils/dom.js';
 import { getNavPrefs } from '../layouts/mode.js';
 import { buildNavPrefsPanel } from './navPrefs.js';
+import { loadCss } from '../core/lazyCss.js';
 
 const DONE_KEY = 'v2_onboarding_done';
 
@@ -299,6 +300,8 @@ export function resetAllTours() {
 /** 启动一套引导 */
 function startGuide(steps, finishCb, onStartCb, onEndCb) {
   if (active) return;
+  // 真正要展示引导时才加载引导样式（已完成引导的用户不再请求）
+  loadCss('./src/components/onboarding.css');
   active = true;
   currentSteps = steps;
   onFinish = finishCb;

@@ -261,10 +261,16 @@ export function initSystemEvents() {
     if (data?.message) toast.show(data.message);
   });
 
-  // 被服务端踢下线（管理员踢出 / 封禁 / 长时间未活动）：
-  // socket.js 收到 kicked 后不会自动重连，这里明确告知用户需刷新页面
+  // 被服务端踢下线（管理员踢出 / 封禁 / 长时间未活动）
   eventBus.on('system:kicked', (data) => {
-    toast.show(`已被服务器断开连接：${data?.reason || '未知原因'}，请刷新页面后重试`, 'error', 15000);
+    const reason = data?.reason || '';
+    const idle = data?.code === 'inactive' || /长时间未活动/.test(reason);
+    if (idle) {
+      // 挂机踢出不是封禁：客户端会自动重连并通过 token 恢复登录
+      toast.show('长时间未活动已断开，返回页面或操作后将自动恢复登录', 'info', 4000);
+      return;
+    }
+    toast.show(`已被服务器断开连接：${reason || '未知原因'}，请刷新页面后重试`, 'error', 15000);
   });
 
   // 游戏警告

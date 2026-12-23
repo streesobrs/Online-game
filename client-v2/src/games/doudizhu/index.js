@@ -10,7 +10,7 @@
  * 3. 叫分（1~3 分/不叫）→ 出牌/不出 → 一方出完手牌结算
  */
 import { viewRoot, el } from '../../utils/dom.js';
-import { socket, emit } from '../../core/socket.js';
+import { socket, emit, ensureConnected } from '../../core/socket.js';
 import { toast } from '../../components/toast.js';
 import { go } from '../../core/router.js';
 import { eventBus } from '../../core/eventBus.js';
@@ -314,7 +314,8 @@ export function renderDouDiZhu(container = viewRoot()) {
         if (!emit('ddz_start_early')) {
           state.rematchEarlyPending = false;
           renderRematching();
-          toast.error('未连接服务器');
+          ensureConnected();
+          toast.warn('连接已断开，正在重新连接，请稍后重试');
         }
       });
       actions.append(early);

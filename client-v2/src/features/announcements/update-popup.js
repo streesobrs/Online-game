@@ -6,10 +6,10 @@
  * - 与全局公告弹窗共用单实例 modal，被占用时排队等待
  */
 import { el } from '../../utils/dom.js';
-import { mdToHtml } from '../../utils/md.js';
 import { modal } from '../../components/modal.js';
-import { CHANGELOG } from '../../config/changelog.js';
 import { go } from '../../core/router.js';
+import { getUiPrefs } from '../../core/prefs.js';
+import { loadCss } from '../../core/lazyCss.js';
 
 const STORAGE_KEY = 'v2_lastSeenBuild';
 const RETRY_DELAY = 300;
@@ -60,7 +60,7 @@ async function fetchCurrentBuild() {
   return Number.isInteger(build) && build > 0 ? build : null;
 }
 
-function renderEntry(item) {
+function renderEntry(item, mdToHtml) {
   const date = fmtDate(item.publishedAt);
   return el('article', { class: 'update-popup__item' }, [
     el('div', { class: 'update-popup__item-head' }, [
@@ -80,8 +80,8 @@ function renderEntry(item) {
   ]);
 }
 
-function buildContent(entries, seenBuild, currentBuild) {
-  const list = el('div', { class: 'update-popup__list' }, entries.map(renderEntry));
+function buildContent(entries, seenBuild, currentBuild, mdToHtml) {
+  const list = el('div', { class: 'update-popup__list' }, entries.map((item) => renderEntry(item, mdToHtml)));
   return el('div', { class: 'update-popup' }, [
     el('div', { class: 'update-popup__summary' }, [
       el('div', { class: 'update-popup__versions' }, [
@@ -105,16 +105,16 @@ function buildContent(entries, seenBuild, currentBuild) {
   ]);
 }
 
-function showWhenModalFree(entries, seenBuild, currentBuild) {
+function showWhenModalFree(entries, seenBuild, currentBuild, mdToHtml) {
   if (modal.isOpen()) {
-    pendingTimer = setTimeout(() => showWhenModalFree(entries, seenBuild, currentBuild), RETRY_DELAY);
+    pendingTimer = setTimeout(() => showWhenModalFree(entries, seenBuild, currentBuild, mdToHtml), RETRY_DELAY);
     return;
   }
   pendingTimer = null;
   writeSeenBuild(currentBuild);
   modal.show({
     title: '🆕 更新内容',
-    content: buildContent(entries, seenBuild, currentBuild),
+    content: buildContent(entries, seenBuild, currentBuild, mdToHtml),
     confirmText: '我知道了',
     showCancel: false,
   });
@@ -133,6 +133,12 @@ async function checkForUpdate() {
   }
   if (!currentBuild) return;
 
+  // 设置里关闭了「版本更新弹窗」：只同步已见版本，不弹窗
+  if (!getUiPrefs().updatePopup) {
+    writeSeenBuild(currentBuild);
+    return;
+  }
+
   const seenBuild = readSeenBuild();
   // 首次访问仅记录当前版本，避免把全部历史更新一次性弹出来
   if (seenBuild === null) {
@@ -145,6 +151,21 @@ async function checkForUpdate() {
     return;
   }
 
+  // 更新日志（~140KB）与 markdown 渲染只在确实要弹更新内容时才按需加载
+  let CHANGELOG;
+  let mdToHtml;
+  try {
+    const [changelogMod, mdMod] = await Promise.all([
+      import('../../config/changelog.js'),
+      import('../../utils/md.js'),
+      loadCss('./src/features/announcements/styles.css'),
+    ]);
+    CHANGELOG = changelogMod.CHANGELOG;
+    mdToHtml = mdMod.mdToHtml;
+  } catch (e) {
+    return;
+  }
+
   const entries = CHANGELOG.filter((item) => {
     const build = parseBuildTag(item.tag);
     return build !== null && build > seenBuild && build <= currentBuild;
@@ -154,7 +175,7 @@ async function checkForUpdate() {
     return;
   }
 
-  showWhenModalFree(entries, seenBuild, currentBuild);
+  showWhenModalFree(entries, seenBuild, currentBuild, mdToHtml);
 }
 
 /**
