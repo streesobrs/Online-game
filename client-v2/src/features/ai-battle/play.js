@@ -14,6 +14,7 @@
  */
 import { createBoard, BLACK, WHITE } from '../../games/gobang/board.js';
 import { createBoard as createGoBoard } from '../../games/go/board.js';
+import { tryPlace as tryPlaceGo } from '../../games/go/rules.js';
 import { createChessBoard } from '../../games/chinese-chess/board.js';
 import { checkWin } from '../../games/gobang/rules.js';
 import { getChessMoves, isValidMove, isCheckmate } from '../../games/chinese-chess/rules.js';
@@ -89,6 +90,8 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
   let selected = null; // 象棋选子
   let myLastMove = null; // 我方最近一步落点（绿色标记）
   let aiLastMove = null; // AI 最近一步落点（红色标记）
+  let goKo = null; // 围棋劫点 { r, c, color }：color 为被禁落子方（与服务器同步）
+  let goPassCount = 0; // 围棋连续停手次数
   // 阶段 A：暂停 / 记录 / 重做
   let paused = false;
   let lastOwnMove = null;
@@ -102,6 +105,7 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
   const { moveCountEl, latencyEl } = createInfoTags('ai-info-tag');
   const undoBtn = el('button', { class: 'btn btn-secondary' }, '⏪ 悔棋');
   const hintBtn = el('button', { class: 'btn btn-secondary' }, '💡 提示');
+  const passBtn = el('button', { class: 'btn btn-secondary', title: '停一手（双方连续停手后数子终局）' }, '⏭ 停一手');
   const rulesBtn = el('button', { class: 'btn btn-secondary', title: '规则（T）' }, '📜 规则');
   const statsBtn = el('button', { class: 'btn btn-secondary' }, '📈 统计');
   const exportBtn = el('button', { class: 'btn btn-secondary' }, '📤 导出');
@@ -168,8 +172,22 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
       onPlace: (r, c) => {
         if (gameOver || paused) return;
         if (!myTurn) { toast.warn('还没轮到你落子'); sfx.play('error'); return; }
+        // 本地规则预检：打劫 → tryPlace（占用 / 提子 / 自杀）
+        if (goKo && goKo.r === r && goKo.c === c && goKo.color === me) {
+          toast.warn('❌ 打劫，不能立即回提'); sfx.play('error'); return;
+        }
+        const res = tryPlaceGo(board.board, r, c, me);
+        if (!res.ok) {
+          toast.warn('❌ 此处不能落子（自杀或已有棋子）'); sfx.play('error'); return;
+        }
         clearHintMarkers(boardEl); // 落子后清除提示标记
         board.place(r, c, me);
+        res.captured.forEach((s) => board.removeStone(s.r, s.c));
+        // 简化打劫：单手提一子时被提点对白方禁一手（服务端回执会再次校准）
+        goKo = res.captured.length === 1
+          ? { r: res.captured[0].r, c: res.captured[0].c, color: 3 - me }
+          : null;
+        goPassCount = 0;
         myTurn = false;
         updateTurn();
         lastOwnMove = { r, c };
@@ -177,7 +195,8 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
         moveLog.add({ color: me, isSelf: true, r, c });
         updateMoveCount();
         statsPanel.refresh();
-        sfx.play('place');
+        sfx.play(res.captured.length > 0 ? 'capture' : 'place');
+        if (res.captured.length > 0) toast.info(`提子 ${res.captured.length} 颗`);
         emit('ai_move', { position: { r, c } });
       },
     });
@@ -255,7 +274,14 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
         backBtn,
       ]),
       boardContainer,
-      el('div', { class: 'game-tools-bar' }, [undoBtn, hintBtn, rulesBtn, statsBtn, exportBtn]),
+      el('div', { class: 'game-tools-bar' }, [
+        undoBtn,
+        hintBtn,
+        ...(gameType === 'go' ? [passBtn] : []),
+        rulesBtn,
+        statsBtn,
+        exportBtn,
+      ]),
       sidePanels,
     ])
   );
@@ -337,6 +363,10 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
       if (layout) board.init(layout);
     } else {
       board.restore(snapshot.board, snapshot.currentPlayer);
+      if (gameType === 'go') {
+        goKo = snapshot.ko || null;
+        goPassCount = snapshot.goPassCount || 0;
+      }
     }
     myTurn = (snapshot.currentPlayer === me);
     updateTurn();
@@ -357,6 +387,10 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
           if (layout) board.init(layout);
         } else {
           board.restore(data.board, data.currentPlayer);
+          if (gameType === 'go') {
+            goKo = data.ko || null;
+            goPassCount = data.goPassCount || 0;
+          }
         }
       }
       if (data.currentPlayer) {
@@ -398,6 +432,54 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
     if (gameOver || resultSent) return;
     const { position, color, currentPlayer } = data;
 
+    // 服务端回传错误（如 AI 思考失败）：交还回合并提示
+    if (data.error) {
+      toast.warn(data.error);
+      myTurn = true;
+      updateTurn();
+      return;
+    }
+
+    // 围棋：以服务端权威棋盘为准（含提子），同步劫点与停一手
+    if (gameType === 'go') {
+      if (Array.isArray(data.board)) {
+        board.restore(data.board, currentPlayer, data.pass ? null : position);
+      }
+      goKo = data.ko || null;
+      const isMine = color === me;
+
+      // 停一手（Pass）：玩家或 AI 都可能停手
+      if (data.pass) {
+        goPassCount += 1;
+        moveLog.add({ color, isSelf: isMine, pass: true });
+        updateMoveCount();
+        if (!isMine) {
+          toast.info('🤖 AI 停一手');
+          sfx.play('click');
+        }
+        myTurn = currentPlayer === me;
+        updateTurn();
+        return;
+      }
+
+      // AI 落子
+      if (!isMine && position && position.r != null && position.c != null) {
+        goPassCount = 0;
+        const capCount = Array.isArray(data.captured) ? data.captured.length : 0;
+        moveLog.add({ color, isSelf: false, r: position.r, c: position.c });
+        updateMoveCount();
+        statsPanel.refresh();
+        sfx.play(capCount > 0 ? 'capture' : 'place');
+        if (capCount > 0) toast.info(`🤖 AI 提子 ${capCount} 颗`);
+      } else if (isMine) {
+        goPassCount = 0;
+      }
+
+      myTurn = currentPlayer === me;
+      updateTurn();
+      return;
+    }
+
     // 象棋：直接用服务端完整棋盘重建（含自己回显）
     if (gameType === 'chinese-chess' && data.board) {
       const layout = convertBackendBoardToFrontend(data.board);
@@ -419,7 +501,7 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
     }
 
     // AI 落子
-    if (gameType === 'gobang' || gameType === 'go') {
+    if (gameType === 'gobang') {
       if (position && position.r != null && position.c != null) {
         board.place(position.r, position.c, color);
         board.turn = BLACK;
@@ -465,7 +547,9 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
   // 游戏结束（服务端权威判定）
   offs.push(eventBus.on('ai:gameEnd', (data) => {
     if (gameOver || resultSent) return;
-    finishGame(data.result === 'win' ? 'win' : 'loss');
+    if (gameType === 'go' && Array.isArray(data.board)) board.restore(data.board);
+    const result = data.result === 'win' ? 'win' : data.result === 'draw' ? 'draw' : 'loss';
+    finishGame(result, { score: data.score, reason: data.reason });
   }));
 
   // ---- 阶段 A：对局操作函数（按钮与快捷键共用）----
@@ -505,6 +589,26 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
       statsPanel.refresh();
       sfx.play(target ? 'capture' : 'place');
       emit('ai_move', { position: { fromR: mv.fromR, fromC: mv.fromC, toR: mv.toR, toC: mv.toC, piece: piece.name } });
+    } else if (gameType === 'go') {
+      if (goKo && goKo.r === mv.r && goKo.c === mv.c && goKo.color === me) {
+        toast.warn('无法重做：打劫位置暂不能落子'); return;
+      }
+      const res = tryPlaceGo(board.board, mv.r, mv.c, me);
+      if (!res.ok) { toast.warn('无法重做：此处不能落子'); return; }
+      board.place(mv.r, mv.c, me);
+      res.captured.forEach((s) => board.removeStone(s.r, s.c));
+      goKo = res.captured.length === 1
+        ? { r: res.captured[0].r, c: res.captured[0].c, color: 3 - me }
+        : null;
+      goPassCount = 0;
+      myTurn = false;
+      updateTurn();
+      lastOwnMove = { r: mv.r, c: mv.c };
+      moveLog.add({ color: me, isSelf: true, r: mv.r, c: mv.c });
+      updateMoveCount();
+      statsPanel.refresh();
+      sfx.play(res.captured.length > 0 ? 'capture' : 'place');
+      emit('ai_move', { position: { r: mv.r, c: mv.c } });
     } else {
       if (board.board[mv.r]?.[mv.c] !== 0) { toast.warn('无法重做：该位置已有棋子'); return; }
       board.place(mv.r, mv.c, me);
@@ -587,7 +691,27 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
     });
   }
 
+  /** 围棋：停一手（Pass），双方连续停手后服务端数子终局 */
+  function doPass() {
+    sfx.play('click');
+    if (gameType !== 'go') return;
+    if (gameOver) { toast.warn('游戏已结束'); return; }
+    if (!myTurn) { toast.warn('AI 思考中，请稍候'); sfx.play('error'); return; }
+    modal.show({
+      title: '停一手',
+      content: '确定停一手吗？双方连续停手后按中国规则数子终局（白贴 7.5 目）。',
+      confirmText: '停一手',
+      showCancel: true,
+      onConfirm: () => {
+        myTurn = false;
+        updateTurn();
+        emit('ai_move', { pass: true });
+      },
+    });
+  }
+
   undoBtn.addEventListener('click', doUndo);
+  passBtn.addEventListener('click', doPass);
 
   // 悔棋成功：用服务端棋盘恢复（撤销玩家与 AI 各一步）
   offs.push(eventBus.on('game:undoAccepted', (data) => {
@@ -607,6 +731,11 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
       refreshLastMoves();
     } else {
       board.restore(data.board, data.currentPlayer);
+    }
+    if (gameType === 'go') {
+      // 服务端悔棋后重置劫点与连续停手计数（以服务端棋盘为准）
+      goKo = null;
+      goPassCount = 0;
     }
     gameOver = false;
     myTurn = true; // 悔棋后轮到玩家
@@ -642,16 +771,17 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
   }));
 
   // ---- 结束流程 ----
-  function finishGame(result) {
+  function finishGame(result, meta = {}) {
     if (gameOver) return;
     gameOver = true;
     resultSent = true;
     if (timerHandle) clearInterval(timerHandle);
     updateTurn();
-    lastWinnerText = result === 'win' ? 'me' : 'opponent';
+    lastWinnerText = result === 'win' ? 'me' : result === 'draw' ? 'draw' : 'opponent';
     moveLog.setWinner(lastWinnerText);
     statsPanel.setWinner(lastWinnerText);
-    sfx.play(result === 'win' ? 'win' : 'error');
+    sfx.play(result === 'win' ? 'win' : result === 'draw' ? 'click' : 'error');
+    turnEl.textContent = result === 'win' ? '🎉 胜利' : result === 'draw' ? '🤝 和棋' : '😢 失败';
 
     // 上报结果（服务端 endAIGame 有 finished 幂等保护，重复发送安全）
     emit('ai_game_result', {
@@ -661,10 +791,27 @@ export function startAIBattle(container, { gameType, difficulty, snapshot }) {
       duration: Date.now() - startTime,
     });
 
-    const msg = result === 'win' ? '🎉 你战胜了AI！' : '😢 你输给了AI！';
+    const msg = result === 'win' ? '🎉 你战胜了AI！' : result === 'draw' ? '🤝 和棋！' : '😢 你输给了AI！';
+    let content = msg;
+    if (meta && meta.score) {
+      const s = meta.score;
+      const winnerText = s.winner === 'black'
+        ? `黑胜 ${s.diff} 子`
+        : s.winner === 'white' ? `白胜 ${s.diff} 子` : '和棋';
+      content = el('div', {}, [
+        el('div', {}, msg),
+        el('div', { style: 'margin-top:10px;font-size:13px;line-height:1.8;' }, [
+          el('div', {}, '⚫ 黑（你）'),
+          el('div', {}, `子数 ${s.blackStones} + 空 ${s.black - s.blackStones} = ${s.black} 子`),
+          el('div', { style: 'margin-top:4px;' }, '⚪ 白（AI）'),
+          el('div', {}, `子数 ${s.whiteStones} + 空 ${Math.round((s.white - s.komi - s.whiteStones) * 100) / 100} + 贴目 ${s.komi} = ${s.white} 子`),
+          el('div', { style: 'margin-top:8px;font-weight:600;' }, `中国规则数子：${winnerText}`),
+        ]),
+      ]);
+    }
     modal.show({
       title: '游戏结束',
-      content: msg,
+      content,
       confirmText: '返回AI对战',
       showCancel: false,
       onConfirm: () => {

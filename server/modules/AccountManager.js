@@ -2281,16 +2281,15 @@ class AccountManager {
 
       const hasPassword = !!(account.account?.security?.passwordSalt && account.account?.security?.passwordHash);
 
-      let inventory = account.inventory || null;
-      if (!inventory) {
-        try {
-          const invResult = await this.getInventory(id);
-          if (invResult && invResult.inventory) {
-            inventory = invResult.inventory;
-          }
-        } catch (invErr) {
-          logger.warn('获取账号背包数据失败', { id, error: invErr.message });
+      // 背包只从独立存储读取，忽略账号文档中的遗留 inventory（避免旧数据被再次写回）
+      let inventory = null;
+      try {
+        const invResult = await this.getInventory(id);
+        if (invResult && invResult.inventory) {
+          inventory = invResult.inventory;
         }
+      } catch (invErr) {
+        logger.warn('获取账号背包数据失败', { id, error: invErr.message });
       }
 
       const safeAccount = {
@@ -5454,8 +5453,46 @@ class AccountManager {
    */
   async _getInventoryStore(userId) {
     try {
-      let store = await dataStore.readOne('inventories', userId);
+      const store = await dataStore.readOne('inventories', userId);
+      const MAX_ITEM_COUNT = 999999;
 
+      // 已存在独立存储：以独立存储为唯一权威数据，账号里的 legacy inventory 只做清理，绝不再合并
+      // （旧实现同时合并 legacy 与 store，且首次迁移直接引用 oldInv.items，造成共享引用加倍膨胀）
+      if (store) {
+        if (store.items) {
+          let fixed = false;
+          for (const [k, v] of Object.entries(store.items)) {
+            if (typeof v === 'string') {
+              delete store.items[k]; fixed = true;
+              logger.warn('清理字符串类型的 item（可能是对象被当成 itemId）', { userId, itemId: k, value: v });
+            } else if (typeof v !== 'number' || !Number.isFinite(v)) {
+              delete store.items[k]; fixed = true;
+              logger.warn('清理非法类型的 item', { userId, itemId: k, valueType: typeof v, value: v });
+            } else if (!Number.isInteger(v)) {
+              store.items[k] = Math.round(v); fixed = true;
+              logger.warn('修复 float item count', { userId, itemId: k, old: v });
+            } else if (v < 0 || v > MAX_ITEM_COUNT) {
+              delete store.items[k]; fixed = true;
+              logger.error('清理异常 item 数量（疑似历史加倍 bug 遗留）', { userId, itemId: k, value: v });
+            }
+          }
+          for (const field of ['undoCount', 'hintCount']) {
+            const v = Number(store[field]) || 0;
+            if (!Number.isFinite(v) || v < 0 || v > MAX_ITEM_COUNT) {
+              store[field] = 0;
+              fixed = true;
+              logger.error('清理异常次数（疑似历史加倍 bug 遗留）', { userId, field, value: store[field] });
+            }
+          }
+          if (fixed) {
+            await this._saveInventoryStore(userId, store);
+          }
+        }
+        await this._cleanupLegacyInventory(userId);
+        return store;
+      }
+
+      // 独立存储不存在：首次从账号 legacy 数据迁移（必须拷贝，禁止共享 items 引用）
       const account = await this._getAccount(userId);
       const oldInv = account?.inventory;
       const hasOldData = oldInv && (
@@ -5464,76 +5501,54 @@ class AccountManager {
         oldInv?.hintCount > 0
       );
 
-      if (!store && hasOldData) {
-        store = {
+      if (hasOldData) {
+        const migrated = {
           userId,
-          items: oldInv.items || {},
+          items: { ...(oldInv.items || {}) },
           undoCount: oldInv.undoCount || 0,
           hintCount: oldInv.hintCount || 0
         };
-        await dataStore.writeOne('inventories', userId, store);
-        delete account.inventory;
-        await this._saveAccount(userId, account);
-        // 迁移幂等性保护：re-read 验证 account.inventory 已真正删除
-        const verifyA = await this._getAccount(userId);
-        if (verifyA?.inventory !== undefined) {
-          logger.error('迁移失败：account.inventory 未被删除，重试', { userId });
-          delete verifyA.inventory;
-          await this._saveAccount(userId, verifyA);
-        }
-        const itemCount = Object.keys(store.items || {}).length;
-        logger.info('背包数据已迁移到独立存储', { userId, itemCount });
-      } else if (store && hasOldData) {
-        // 独立文件已存在，把账号里的旧物品合并进去
-        if (oldInv.items) {
-          for (const [itemId, count] of Object.entries(oldInv.items)) {
-            store.items[itemId] = (store.items[itemId] || 0) + count;
+        for (const [k, v] of Object.entries(migrated.items)) {
+          if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > MAX_ITEM_COUNT) {
+            delete migrated.items[k];
           }
         }
-        store.undoCount = Math.max(store.undoCount || 0, oldInv.undoCount || 0);
-        store.hintCount = Math.max(store.hintCount || 0, oldInv.hintCount || 0);
-        await dataStore.writeOne('inventories', userId, store);
-        delete account.inventory;
-        await this._saveAccount(userId, account);
-        // 迁移幂等性保护
-        const verifyB = await this._getAccount(userId);
-        if (verifyB?.inventory !== undefined) {
-          logger.error('迁移合并失败：account.inventory 未被删除，重试', { userId });
-          delete verifyB.inventory;
-          await this._saveAccount(userId, verifyB);
-        }
-        const itemCount = Object.keys(store.items || {}).length;
-        logger.info('背包数据已迁移到独立存储', { userId, itemCount });
-      } else if (account && account.inventory !== undefined && !hasOldData) {
-        delete account.inventory;
-        await this._saveAccount(userId, account);
+        await dataStore.writeOne('inventories', userId, migrated);
+        await this._cleanupLegacyInventory(userId);
+        logger.info('背包数据已迁移到独立存储', { userId, itemCount: Object.keys(migrated.items).length });
+        return migrated;
       }
 
-      // 防御：清理存储中任何被破坏的 float/字符串值（之前的 bug 可能写入了科学计数法或 [object Object] 字符串）
-      if (store && store.items) {
-        let fixed = false;
-        for (const [k, v] of Object.entries(store.items)) {
-          if (typeof v === 'string') {
-            delete store.items[k]; fixed = true;
-            logger.warn('清理字符串类型的 item（可能是对象被当成 itemId）', { userId, itemId: k, value: v });
-          } else if (typeof v !== 'number' || !Number.isFinite(v)) {
-            delete store.items[k]; fixed = true;
-            logger.warn('清理非法类型的 item', { userId, itemId: k, valueType: typeof v, value: v });
-          } else if (!Number.isInteger(v)) {
-            store.items[k] = Math.round(v); fixed = true;
-            logger.warn('修复 float item count', { userId, itemId: k, old: v });
-          }
-        }
-        if (fixed) {
-          await this._saveInventoryStore(userId, store);
-        }
-      }
-
-      return store || { userId, items: {}, undoCount: 0, hintCount: 0 };
+      await this._cleanupLegacyInventory(userId);
+      return { userId, items: {}, undoCount: 0, hintCount: 0 };
     } catch (err) {
       logger.error('获取背包存储失败', { userId, error: err.message });
       return { userId, items: {}, undoCount: 0, hintCount: 0 };
     }
+  }
+
+  /** 清理账号文档中遗留的 inventory 字段（只删字段，不写回任何快照数据） */
+  async _cleanupLegacyInventory(userId) {
+    try {
+      const account = await this._getAccount(userId);
+      if (account && account.inventory !== undefined) {
+        delete account.inventory;
+        await this._saveAccount(userId, account);
+      }
+    } catch (err) {
+      logger.warn('清理 legacy inventory 失败', { userId, error: err.message });
+    }
+  }
+
+  /** 扣减背包直存次数（悔棋/提示），不触碰账号文档，避免把旧 inventory 快照写回 */
+  async deductInventoryCount(userId, field, count = 1) {
+    if (field !== 'undoCount' && field !== 'hintCount') return { success: false, remaining: 0 };
+    const invStore = await this._getInventoryStore(userId);
+    const current = Math.max(0, Math.floor(Number(invStore[field]) || 0));
+    if (current < count) return { success: false, remaining: current };
+    invStore[field] = current - count;
+    await this._saveInventoryStore(userId, invStore);
+    return { success: true, remaining: invStore[field] };
   }
 
   /**
@@ -5604,32 +5619,24 @@ class AccountManager {
           const hasData = (oldInv.items && Object.keys(oldInv.items).length > 0) ||
             oldInv?.undoCount > 0 || oldInv?.hintCount > 0;
 
-          if (hasData) {
-            let existingInvStore = null;
-            try { existingInvStore = await dataStore.readOne('inventories', userId); } catch (e) { /* 忽略 */ }
+          let existingInvStore = null;
+          try { existingInvStore = await dataStore.readOne('inventories', userId); } catch (e) { /* 忽略 */ }
 
-            const mergedItems = { ...(existingInvStore?.items || {}) };
-            if (oldInv.items) {
-              for (const [itemId, count] of Object.entries(oldInv.items)) {
-                mergedItems[itemId] = (mergedItems[itemId] || 0) + count;
-              }
-            }
-
+          // 已有独立存储时以其为唯一权威数据，legacy inventory 只清理，绝不再次合并（避免历史数据被重复累加）
+          if (hasData && !existingInvStore) {
+            const migratedItems = { ...(oldInv.items || {}) };
             await dataStore.writeOne('inventories', userId, {
               userId,
-              items: mergedItems,
-              undoCount: Math.max(existingInvStore?.undoCount || 0, oldInv.undoCount || 0),
-              hintCount: Math.max(existingInvStore?.hintCount || 0, oldInv.hintCount || 0)
+              items: migratedItems,
+              undoCount: oldInv.undoCount || 0,
+              hintCount: oldInv.hintCount || 0
             });
-            delete account.inventory;
-            needsSave = true;
-            const itemCount = Object.keys(mergedItems).length;
+            const itemCount = Object.keys(migratedItems).length;
             totalInventoryItemCount += itemCount;
             logger.info('迁移背包数据', { userId, itemCount });
-          } else {
-            delete account.inventory;
-            needsSave = true;
           }
+          delete account.inventory;
+          needsSave = true;
         }
 
         if (needsSave) {

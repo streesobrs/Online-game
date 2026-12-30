@@ -18,8 +18,8 @@
 
 ### 实时对战与对局体验
 - 在线匹配、好友挑战、AI 对战（简单 / 中等 / 困难 / 进化四档，worker_threads 独立线程计算）、观战与观战弹幕、断线重连与进行中对局快照恢复
-- **AI 在线学习（五子棋）**：仅困难与进化档参与，按「相对优势信用分配」比较实际落点与同局面备选落点，结合对局胜负在线微调评估权重（带特征中心化与连败阻尼），并积累开局库 / 局面统计；模型存储于 `data/ai_models/gobang.json`，`GET /api/ai/model` 可查看进化状态；`POST /api/ai/model/reset` 可重置为基线
-- **进化档强化引擎**：`ai/GobangEvolve.js` 为进化档独立提供必胜战术识别、VCF 连续冲四逼胜（含对手 VCF 封堵）与带时间预算的迭代加深 Alpha-Beta，全程复用在线学习权重；困难档保持原算法不变
+- **AI 在线学习（五子棋 / 中国象棋 / 围棋）**：仅困难与进化档参与，三棋种各自拥有独立权重文件 `data/ai_models/{gobang,chinese-chess,go}.json`，按「相对优势信用分配」比较实际着法与同局面备选着法，结合对局胜负在线微调评估权重（带特征中心化与连败阻尼），并积累开局库 / 局面统计；`GET /api/ai/model`（可按 `?gameType=` 筛选）查看进化状态，`POST /api/ai/model/reset`（可传 `gameType` 或 `all`）重置为基线
+- **进化档强化引擎**：`ai/GobangEvolve.js`（必胜战术、VCF 连续冲四逼胜 + 迭代加深 Alpha-Beta）、`ai/ChessEvolve.js`（将杀识别 + 时间预算迭代加深 Alpha-Beta）；围棋统一由 `modules/go/GoRules.js`（服务端权威规则：提子 / 禁自杀 / 简化打劫 / 中国规则数子，白贴 7.5 目）与 `ai/GoAI.js` 承担四档 AI（提子、打吃、救子、气、连接/分断、星位三四线布局、势力评估 + hard 两层 / evolve 迭代加深 2~4 层 Alpha-Beta、残局停一手 Pass），`ai/GoEvolve.js` 作为进化档兼容层并复用在线学习权重；五子棋与象棋困难档保持原搜索算法不变
 - 悔棋 / 提示 / 重置投票、道具使用、对局活跃续期心跳、每日一题（五子棋 / 中国象棋残局）、游戏全屏与对局快捷键
 - 游戏内快捷反馈：各游戏注册对局上下文，提交时附带调试数据，后台可查看与处理
 
@@ -128,8 +128,11 @@ Windows 下也可直接运行 `start.bat` / `start.ps1`。
 │   │   ├── GameManager.js             # 1v1 对局、匹配、悔棋、观战、结算
 │   │   ├── DouDiZhuManager.js / DdzEconomyManager.js  # 斗地主房间与经济
 │   │   ├── AIManager.js / AIWorker.js # AI 算法与 worker_threads 计算线程
-│   │   ├── AILearningManager.js / ai/GobangModel.js # AI 在线学习与五子棋模型
-│   │   ├── ai/GobangEvolve.js         # 进化档强化引擎（VCF + 迭代加深 Alpha-Beta）
+│   │   ├── AILearningManager.js / ai/OnlineModel.js # 多棋种在线学习管理与通用学习核心
+│   │   ├── ai/GobangModel.js / ChessModel.js / GoModel.js  # 三棋种可学习权重与统计模型
+│   │   ├── ai/GoAI.js                  # 围棋四档 AI（先验评估 + Alpha-Beta 搜索 + 停一手）
+│   │   ├── go/GoRules.js               # 围棋服务端权威规则（提子 / 禁自杀 / 打劫 / 数子）
+│   │   ├── ai/GobangEvolve.js / ChessEvolve.js / GoEvolve.js # 进化档强化引擎（GoEvolve 为 GoAI 兼容层）
 │   │   ├── AccountManager.js          # 账号、会话、设备、邮件、背包、商城逻辑
 │   │   ├── AchievementManager.js / achievementIds.js  # 成就定义与判定
 │   │   ├── ShopManager.js / LotteryManager.js          # 商城与抽奖

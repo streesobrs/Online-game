@@ -17,7 +17,9 @@
  *    历史样本继续累计；只有权重语义或统计结构发生不兼容变更时才递增 MODEL_VERSION。
  */
 
-const MODEL_VERSION = 1;
+const OnlineModel = require('./OnlineModel');
+
+const MODEL_VERSION = OnlineModel.MODEL_VERSION;
 
 /** 可学习倍率的基线值与安全区间（min/max 为相对基线的倍率） */
 const MULTIPLIER_SPECS = {
@@ -68,95 +70,16 @@ const POSITION_SCORES = {
   openThree: 50, sleepThree: 10, openTwo: 5,
 };
 
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
+const core = OnlineModel.createCore({
+  gameType: 'gobang',
+  multiplierSpecs: MULTIPLIER_SPECS,
+  featureKeys: FEATURE_KEYS,
+});
 
-function defaultMultipliers() {
-  const out = {};
-  for (const [key, spec] of Object.entries(MULTIPLIER_SPECS)) out[key] = spec.base;
-  return out;
-}
-
-function createDefaultModel() {
-  return {
-    version: MODEL_VERSION,
-    gameType: 'gobang',
-    multipliers: defaultMultipliers(),
-    openingStats: {},   // openingKey -> { "r,c": { w, l, d } }
-    positionStats: {},  // phase:patternKey -> { w, l, d }
-    samples: 0,         // 已学习的对局数
-    wins: 0,            // AI 胜（玩家输）
-    losses: 0,          // AI 负（玩家胜）
-    draws: 0,
-    streak: 0,          // AI 视角连胜(+) / 连败(-) 计数，用于学习率阻尼
-    updatedAt: 0,
-    revision: 0,
-  };
-}
-
-function sanitizeOutcomeBucket(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const w = Number.isFinite(+raw.w) ? Math.max(0, Math.floor(+raw.w)) : 0;
-  const l = Number.isFinite(+raw.l) ? Math.max(0, Math.floor(+raw.l)) : 0;
-  const d = Number.isFinite(+raw.d) ? Math.max(0, Math.floor(+raw.d)) : 0;
-  if (w + l + d <= 0) return null;
-  return { w, l, d };
-}
-
-/** 校验并裁剪外部模型数据，防止损坏文件 / 越界倍率影响线上 AI */
-function normalizeModel(raw, limits = {}) {
-  const data = raw;
-  const model = createDefaultModel();
-  // 权重与统计结构通用：不因 version 数字不同丢弃历史数据，只按字段结构校验
-  if (!data || typeof data !== 'object') return model;
-
-  if (data.multipliers && typeof data.multipliers === 'object') {
-    for (const [key, spec] of Object.entries(MULTIPLIER_SPECS)) {
-      const v = Number(data.multipliers[key]);
-      model.multipliers[key] = Number.isFinite(v) ? clamp(v, spec.min, spec.max) : spec.base;
-    }
-  }
-
-  const maxOpening = limits.maxOpeningEntries || 300;
-  const maxPosition = limits.maxPositionEntries || 800;
-
-  if (data.openingStats && typeof data.openingStats === 'object') {
-    for (const [key, moves] of Object.entries(data.openingStats).slice(0, maxOpening)) {
-      if (!moves || typeof moves !== 'object') continue;
-      const clean = {};
-      for (const [moveKey, bucket] of Object.entries(moves)) {
-        if (!/^\d{1,2},\d{1,2}$/.test(moveKey)) continue;
-        const sanitized = sanitizeOutcomeBucket(bucket);
-        if (sanitized) clean[moveKey] = sanitized;
-      }
-      if (Object.keys(clean).length > 0) model.openingStats[key] = clean;
-    }
-  }
-
-  if (data.positionStats && typeof data.positionStats === 'object') {
-    for (const [key, bucket] of Object.entries(data.positionStats).slice(0, maxPosition)) {
-      const sanitized = sanitizeOutcomeBucket(bucket);
-      if (sanitized) model.positionStats[key] = sanitized;
-    }
-  }
-
-  model.samples = Math.max(0, Math.floor(Number(data.samples) || 0));
-  model.wins = Math.max(0, Math.floor(Number(data.wins) || 0));
-  model.losses = Math.max(0, Math.floor(Number(data.losses) || 0));
-  model.draws = Math.max(0, Math.floor(Number(data.draws) || 0));
-  model.streak = clamp(Math.floor(Number(data.streak) || 0), -100, 100);
-  model.updatedAt = Math.max(0, Math.floor(Number(data.updatedAt) || 0));
-  model.revision = Math.max(0, Math.floor(Number(data.revision) || 0));
-  return model;
-}
-
-function getMultiplier(model, key) {
-  const spec = MULTIPLIER_SPECS[key];
-  if (!spec) return 1;
-  const v = model && model.multipliers ? Number(model.multipliers[key]) : NaN;
-  return Number.isFinite(v) ? clamp(v, spec.min, spec.max) : spec.base;
-}
+const clamp = OnlineModel.clamp;
+const createDefaultModel = core.createDefaultModel;
+const normalizeModel = core.normalizeModel;
+const getMultiplier = core.getMultiplier;
 
 /** 统计棋盘上某一方各类棋型数量（与 AIManager.evaluateLinesAdvanced 口径一致） */
 function countLinePatterns(board, player) {
@@ -453,52 +376,19 @@ function extractMoveFeatures(board, move, player) {
   };
 }
 
-/** 基线策略 π0 下的特征期望与实际落点的相对优势 */
-function relativeAdvantage(candidates, chosenIndex, temperature = 50) {
-  const tau = Math.max(5, Number(temperature) || 50);
-  const maxScore = Math.max(...candidates.map((c) => c.score));
-  const weights = candidates.map((c) => Math.exp(clamp((c.score - maxScore) / tau, -20, 0)));
-  const sum = weights.reduce((a, b) => a + b, 0) || 1;
-  const probs = weights.map((w) => w / sum);
+const relativeAdvantage = core.relativeAdvantage;
+const sigmoid = OnlineModel.sigmoid;
 
-  const adv = {};
-  for (const key of FEATURE_KEYS) {
-    let expected = 0;
-    for (let i = 0; i < candidates.length; i++) {
-      expected += probs[i] * (candidates[i].features[key] || 0);
-    }
-    adv[key] = (candidates[chosenIndex].features[key] || 0) - expected;
-  }
-  return adv;
-}
-
-function sigmoid(v) {
-  return 1 / (1 + Math.exp(-clamp(v, -10, 10)));
-}
-
-function updateOutcomeBucket(bucket, outcome) {
-  if (outcome > 0) bucket.w++;
-  else if (outcome < 0) bucket.l++;
-  else bucket.d++;
-}
-
-function pruneMap(obj, maxEntries) {
-  const keys = Object.keys(obj);
-  if (keys.length <= maxEntries) return obj;
-  // 按样本量从少到多淘汰，保留高置信度条目
-  keys.sort((a, b) => {
-    const score = (k) => {
-      const v = obj[k];
-      if (v && typeof v.w === 'number') return v.w + v.l + v.d;
-      let sum = 0;
-      for (const item of Object.values(v || {})) sum += (item.w || 0) + (item.l || 0) + (item.d || 0);
-      return sum;
-    };
-    return score(a) - score(b);
-  });
-  for (const k of keys.slice(0, keys.length - maxEntries)) delete obj[k];
-  return obj;
-}
+/** 五子棋模型引擎：向通用核心提供候选集、特征提取与统计键实现 */
+const GOBANG_ENGINE = {
+  aiPlayer: 2,
+  sameMove: (a, b) => a.r === b.r && a.c === b.c,
+  buildCandidateSet,
+  extractMoveFeatures,
+  openingKey,
+  positionKey,
+  moveKey: (move) => `${move.r},${move.c}`,
+};
 
 /**
  * 用一局 hard/evolve 的结果更新模型（相对优势信用分配）
@@ -509,125 +399,16 @@ function pruneMap(obj, maxEntries) {
  * @returns {Object} 本局统计摘要
  */
 function applyGameOutcome(model, decisions, aiOutcome, options = {}) {
-  const lr = Number.isFinite(+options.learningRate) ? +options.learningRate : 0.02;
-  const reg = Number.isFinite(+options.regularization) ? +options.regularization : 0.01;
-  const weight = Number.isFinite(+options.weight) ? +options.weight : 1;
-  const temperature = options.temperature;
-  const streakDamping = Number.isFinite(+options.streakDamping) ? +options.streakDamping : 0.2;
-  const maxDecisions = options.maxDecisions || 16;
-  const candidateLimit = options.candidateLimit || 12;
-  const target = (aiOutcome + 1) / 2; // +1 → 1, -1 → 0, 0 → 0.5
-
-  // 1) 逐决策点构造基线候选集与相对优势
-  const analyses = [];
-  const statEntries = [];
-  for (const d of decisions.slice(0, maxDecisions)) {
-    const candidates = buildCandidateSet(d.board, 2, d.move, candidateLimit);
-    if (candidates.length < 2) continue;
-    const chosenIndex = candidates.findIndex((c) => c.move.r === d.move.r && c.move.c === d.move.c);
-    if (chosenIndex < 0) continue;
-
-    const chosenMeta = extractMoveFeatures(d.board, d.move, 2);
-    for (const c of candidates) {
-      c.features = `${c.move.r},${c.move.c}` === chosenMeta.moveKey
-        ? chosenMeta.features
-        : extractMoveFeatures(d.board, c.move, 2).features;
-    }
-    const adv = relativeAdvantage(candidates, chosenIndex, temperature);
-    const bestScore = Math.max(...candidates.map((c) => c.score));
-    const regret = clamp((candidates[chosenIndex].score - bestScore) / 200, -1, 0);
-    analyses.push({ adv, regret });
-    statEntries.push(chosenMeta);
-  }
-
-  // 2) 局末结果的「意外度」作为标量优势：全按最优走仍输说明评估偏差更大，应多学；
-  //    明显走错导致的失利则降低幅度，避免把一次失误放大成全局风格变化。
-  const avgRegret = analyses.length > 0
-    ? analyses.reduce((sum, a) => sum + a.regret, 0) / analyses.length
-    : 0;
-  const expectedOutcome = clamp(0.4 + avgRegret * 0.25, 0.15, 0.4);
-  const td = target - expectedOutcome;
-
-  // 3) 连胜 / 连败阻尼：连续超过 2 局单向结果时逐步减小步长，避免正反馈漂移
-  const extraStreak = Math.max(0, Math.abs(model.streak || 0) - 2);
-  const damp = 1 / (1 + streakDamping * extraStreak);
-
-  if (analyses.length > 0 && weight > 0) {
-    for (const [key, spec] of Object.entries(MULTIPLIER_SPECS)) {
-      let sum = 0;
-      for (const a of analyses) sum += td * (a.adv[key] || 0);
-      const grad = sum / analyses.length;
-      const delta = clamp(lr * weight * damp * grad - reg * weight * (model.multipliers[key] - 1), -0.02, 0.02);
-      model.multipliers[key] = clamp(model.multipliers[key] + delta, spec.min, spec.max);
-      model.multipliers[key] = Math.round(model.multipliers[key] * 100000) / 100000;
-    }
-  }
-
-  // 4) 开局库 / 局面统计：记录每个落点在该上下文下的真实胜负平
-  for (const s of statEntries) {
-    if (s.openingKey) {
-      if (!model.openingStats[s.openingKey]) model.openingStats[s.openingKey] = {};
-      if (!model.openingStats[s.openingKey][s.moveKey]) {
-        model.openingStats[s.openingKey][s.moveKey] = { w: 0, l: 0, d: 0 };
-      }
-      updateOutcomeBucket(model.openingStats[s.openingKey][s.moveKey], aiOutcome);
-    }
-    if (!model.positionStats[s.positionKey]) model.positionStats[s.positionKey] = { w: 0, l: 0, d: 0 };
-    updateOutcomeBucket(model.positionStats[s.positionKey], aiOutcome);
-  }
-
-  model.samples++;
-  if (aiOutcome > 0) {
-    model.wins++;
-    model.streak = model.streak > 0 ? model.streak + 1 : 1;
-  } else if (aiOutcome < 0) {
-    model.losses++;
-    model.streak = model.streak < 0 ? model.streak - 1 : -1;
-  } else {
-    model.draws++;
-    model.streak = 0;
-  }
-  model.revision++;
-  model.updatedAt = Date.now();
-
-  pruneMap(model.positionStats, options.maxPositionEntries || 800);
-  pruneMap(model.openingStats, options.maxOpeningEntries || 300);
-  for (const key of Object.keys(model.openingStats)) {
-    pruneMap(model.openingStats[key], 25);
-  }
-
-  return { samples: analyses.length, outcome: aiOutcome, td, damp, expectedOutcome };
+  return core.applyGameOutcome(model, decisions, aiOutcome, {
+    ...options,
+    engine: GOBANG_ENGINE,
+    aiPlayer: 2,
+  });
 }
 
 /** 统计表给出的候选落点加分（样本不足时返回 0，避免噪声误导） */
 function getStatsBonus(model, board, move, player, options = {}) {
-  const minGames = options.minGamesForStats || 8;
-  if (!model || model.samples < minGames) return 0;
-  const openingScale = getMultiplier(model, 'openingBonusScale');
-  const statsScale = getMultiplier(model, 'statsBonusScale');
-  if (openingScale <= 0 && statsScale <= 0) return 0;
-
-  let bonus = 0;
-  if (openingScale > 0) {
-    const key = openingKey(board);
-    const bucket = model.openingStats[key]?.[`${move.r},${move.c}`];
-    if (bucket) {
-      const n = bucket.w + bucket.l + bucket.d;
-      const confidence = n / (n + 8);
-      const winRate = (bucket.w + bucket.d * 0.5) / n;
-      bonus += (winRate - 0.5) * 2 * confidence * 40 * openingScale;
-    }
-  }
-  if (statsScale > 0) {
-    const bucket = model.positionStats[positionKey(board, move.r, move.c, player)];
-    if (bucket) {
-      const n = bucket.w + bucket.l + bucket.d;
-      const confidence = n / (n + 12);
-      const winRate = (bucket.w + bucket.d * 0.5) / n;
-      bonus += (winRate - 0.5) * 2 * confidence * 20 * statsScale;
-    }
-  }
-  return bonus;
+  return core.getStatsBonus(model, GOBANG_ENGINE, board, move, player, options);
 }
 
 module.exports = {

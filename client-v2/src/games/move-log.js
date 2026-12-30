@@ -28,6 +28,7 @@ function formatEntry(gameType, entry, opponentName) {
   const who = entry.isSelf ? '自己' : (opponentName || '对方');
   const side = colorName(gameType, entry.color);
   const head = `${entry.seq}. ${who}(${side})`;
+  if (entry.pass) return `${head}：停一手（Pass）`;
   if (gameType === 'chinese-chess') {
     const piece = entry.piece ? `${entry.piece}` : '棋子';
     return `${head}${piece}：(${entry.fromR + 1},${entry.fromC + 1})→(${entry.toR + 1},${entry.toC + 1})`;

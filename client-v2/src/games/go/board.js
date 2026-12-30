@@ -139,8 +139,9 @@ export function createBoard(container, options = {}) {
    * 用服务端数据恢复棋盘（重连 / 同步用）
    * @param {number[][]} nextBoard - 21×21 棋盘数据
    * @param {number} [currentPlayer] - 当前应落子方（1 黑 / 2 白）
+   * @param {{r:number,c:number}|null} [nextLastMove] - 可选：标记最新一手位置
    */
-  function restore(nextBoard, currentPlayer) {
+  function restore(nextBoard, currentPlayer, nextLastMove = null) {
     board = (nextBoard || []).map((row) => Array.from(row || []));
     if (currentPlayer) turn = currentPlayer;
     lastMove = null;
@@ -149,6 +150,12 @@ export function createBoard(container, options = {}) {
       cell.classList.remove('last-move');
       updateCell(r, c);
     }));
+    lastMove = null;
+    if (nextLastMove && nextLastMove.r >= 0 && nextLastMove.r < size
+      && nextLastMove.c >= 0 && nextLastMove.c < size
+      && board[nextLastMove.r][nextLastMove.c] !== EMPTY) {
+      markLastMove(nextLastMove.r, nextLastMove.c);
+    }
   }
 
   function destroy() {

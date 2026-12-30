@@ -115,12 +115,12 @@ const DIFFICULTIES = [
   { id: 'easy', label: '🟢 简单', desc: 'AI 随机走子', color: '#48bb78' },
   { id: 'medium', label: '🟡 中等', desc: 'AI 基础策略', color: '#ed8936' },
   { id: 'hard', label: '🔴 困难', desc: 'AI 深度搜索 · 对局后自主学习', color: '#f56565' },
-  { id: 'evolve', label: '🧠 进化', desc: '更深搜索 · 学习权重与开局统计（当前仅五子棋）', color: '#9f7aea' },
+  { id: 'evolve', label: '🧠 进化', desc: '强化搜索与战术 · 学习权重与开局统计', color: '#9f7aea' },
 ];
 
-/** 进化档当前仅五子棋开放，其它棋种回退到困难 */
-function getAvailableDifficulties(gameType) {
-  return gameType === 'gobang' ? DIFFICULTIES : DIFFICULTIES.filter((d) => d.id !== 'evolve');
+/** 三款 AI 棋种均开放进化档 */
+function getAvailableDifficulties() {
+  return DIFFICULTIES;
 }
 
 /** 每个游戏的专属玩法卡片：只列该游戏真正支持的入口，文案各自定制 */
@@ -1175,7 +1175,7 @@ export function renderGames(container) {
   // ---- 开始 AI 对战 ----
   async function startAIBattle(snapshot) {
     const gameType = state.selectedGame;
-    const difficulty = gameType === 'gobang' ? state.difficulty : (state.difficulty === 'evolve' ? 'hard' : state.difficulty);
+    const difficulty = state.difficulty;
     mainEl.innerHTML = '';
 
     // AI 对战直接渲染棋盘，需补上对应棋种样式与面板样式（从大厅直接进入 AI 时尚未加载）

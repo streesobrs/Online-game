@@ -940,16 +940,23 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-// AI 学习模型状态（供后台 / 调试观察进化进度）
+// AI 学习模型状态（供后台 / 调试观察进化进度；可用 ?gameType 查询单个棋种）
 app.get('/api/ai/model', (req, res) => {
-  res.json({ success: true, data: aiLearningManager.getStats() });
+  const gameType = req.query.gameType;
+  if (gameType) {
+    const data = aiLearningManager.getStats(gameType);
+    if (!data) return res.status(400).json({ success: false, message: '不支持的游戏类型' });
+    return res.json({ success: true, data });
+  }
+  res.json({ success: true, data: aiLearningManager.getAllStats() });
 });
 
-// 重置 AI 学习模型为基线（管理员）
+// 重置 AI 学习模型为基线（管理员；body.gameType 可指定单个棋种，默认 all 重置全部）
 app.post('/api/ai/model/reset', authenticateToken, async (req, res) => {
   try {
-    const data = await aiLearningManager.reset();
-    logAdminRest(req, 'reset_ai_model', {}, {});
+    const gameType = req.body?.gameType || 'all';
+    const data = await aiLearningManager.reset(gameType);
+    logAdminRest(req, 'reset_ai_model', { gameType }, {});
     res.json({ success: true, data });
   } catch (err) {
     logger.error('重置 AI 模型失败', { error: err.message });
@@ -2841,7 +2848,7 @@ logger.info('勋章系统初始化完成');
 const aiManager = new AIManager();
 logger.info('AI引擎初始化完成');
 
-const aiLearningManager = new AILearningManager();
+const aiLearningManager = new AILearningManager({ aiManager });
 logger.info('AI在线学习管理器初始化完成');
 
 const gameManager = new GameManager(userManager, accountManager, achievementManager, aiManager);
@@ -3367,6 +3374,10 @@ io.on('connection', (socket) => {
         board: aiGame.board,
         currentPlayer: aiGame.currentPlayer,
         moves: aiGame.moves,
+        // 围棋重连恢复：附带劫点与连续停手次数，避免客户端在劫点误落子
+        ...(aiGame.gameType === 'go'
+          ? { ko: aiGame.goKo || null, goPassCount: aiGame.goPassCount || 0 }
+          : {}),
         reconnected: true,
       };
     }
@@ -4504,7 +4515,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  // AI对战移动
+  // AI对战移动（data.pass 表示围棋停一手）
   socket.on('ai_move', async (data) => {
     const user = userManager.getUserBySocketId(socket.id);
     if (!user) {
@@ -4512,7 +4523,13 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const { position } = data;
+    if (data && data.pass) {
+      const ok = await gameManager.handleAIPass(user.accountId, io);
+      if (!ok) socket.emit('error', { message: '停一手失败' });
+      return;
+    }
+
+    const position = data ? data.position : null;
 
     const success = await gameManager.handleAIMove(user.accountId, position, io);
     if (!success) {

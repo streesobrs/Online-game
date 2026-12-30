@@ -21,7 +21,7 @@ const DIFFICULTIES = [
   { id: 'easy', label: '🟢 简单难度', desc: 'AI会随机落子', color: '#48bb78' },
   { id: 'medium', label: '🟡 中等难度', desc: 'AI会进行简单的策略思考', color: '#ed8936' },
   { id: 'hard', label: '🔴 困难难度', desc: 'AI会进行深度的策略思考', color: '#f56565' },
-  { id: 'evolve', label: '🧠 进化难度', desc: '更深搜索 · 持续学习进化（仅五子棋）', color: '#9f7aea' },
+  { id: 'evolve', label: '🧠 进化难度', desc: '强化搜索与战术 · 持续学习进化', color: '#9f7aea' },
 ];
 
 /**
@@ -46,10 +46,10 @@ export function renderAIBattle(container) {
     }, `${g.icon} ${g.name}`)
   );
 
-  // 难度按钮（进化档仅五子棋可选）
+  // 难度按钮（三款棋种均开放进化档）
   const difficultyBox = el('div', { class: 'ai-difficulties' });
   function renderDifficultyButtons() {
-    const list = selectedGame === 'gobang' ? DIFFICULTIES : DIFFICULTIES.filter((d) => d.id !== 'evolve');
+    const list = DIFFICULTIES;
     difficultyBox.className = 'ai-difficulties' + (list.length > 3 ? ' ai-difficulties--grid2' : '');
     difficultyBox.replaceChildren(...list.map((d) =>
       el('button', {

@@ -6,6 +6,10 @@ const path = require('path');
 const fs = require('fs');
 const GobangModel = require('./ai/GobangModel');
 const GobangEvolve = require('./ai/GobangEvolve');
+const ChessModel = require('./ai/ChessModel');
+const ChessEvolve = require('./ai/ChessEvolve');
+const GoModel = require('./ai/GoModel');
+const GoAI = require('./ai/GoAI');
 
 // 象棋棋子中文名（用于提示讲解）
 const CHESS_NAMES = {
@@ -16,10 +20,16 @@ const CHESS_NAMES = {
 class AIManager {
   constructor() {
     this.difficultyLevels = ['easy', 'medium', 'hard', 'evolve'];
-    // 当前生效的五子棋学习模型（仅在 getGobangHardMove 同步调用期间设置，easy/medium 恒为 null）
+    // 当前生效的学习模型（仅在 hard/evolve 同步调用期间设置，easy/medium 恒为 null）
     this._activeGobangModel = null;
     this._gobangModelCache = null;
     this._gobangModelMtime = -1;
+    this._activeChessModel = null;
+    this._chessModelCache = null;
+    this._chessModelMtime = -1;
+    this._activeGoModel = null;
+    this._goModelCache = null;
+    this._goModelMtime = -1;
     // AI 计算 worker（懒加载，避免阻塞主线程事件循环）
     this._worker = null;
     this._workerReady = false;
@@ -92,8 +102,8 @@ class AIManager {
   }
 
   // 异步版 getAIMove（不阻塞事件循环）
-  getAIMoveAsync(gameType, board, difficulty, currentPlayer) {
-    return this._callAsync('getAIMove', [gameType, board, difficulty, currentPlayer]);
+  getAIMoveAsync(gameType, board, difficulty, currentPlayer, extra) {
+    return this._callAsync('getAIMove', [gameType, board, difficulty, currentPlayer, extra]);
   }
 
   // 异步版 getSmartHint（不阻塞事件循环）
@@ -102,7 +112,7 @@ class AIManager {
   }
 
   // 获取 AI 移动
-  getAIMove(gameType, board, difficulty, currentPlayer) {
+  getAIMove(gameType, board, difficulty, currentPlayer, extra) {
     try {
       switch (gameType) {
         case 'gobang':
@@ -110,7 +120,7 @@ class AIManager {
         case 'chinese-chess':
           return this.getChessAIMove(board, difficulty, currentPlayer);
         case 'go':
-          return this.getGoAIMove(board, difficulty, currentPlayer);
+          return this.getGoAIMove(board, difficulty, currentPlayer, extra || {});
         default:
           return null;
       }
@@ -139,9 +149,42 @@ class AIManager {
     }
   }
 
+  // 按文件 mtime 热加载象棋 / 围棋学习模型（主线程与 worker 共用）
+  getChessModel() {
+    return this._loadGameModel('chinese-chess', ChessModel, '_chessModelCache', '_chessModelMtime');
+  }
+
+  getGoModel() {
+    return this._loadGameModel('go', GoModel, '_goModelCache', '_goModelMtime');
+  }
+
+  _loadGameModel(gameType, modelModule, cacheKey, mtimeKey) {
+    try {
+      const modelPath = path.join(config.paths.data, 'ai_models', `${gameType}.json`);
+      if (!fs.existsSync(modelPath)) return null;
+      const mtime = fs.statSync(modelPath).mtimeMs;
+      if (this[cacheKey] && this[mtimeKey] === mtime) return this[cacheKey];
+      const raw = JSON.parse(fs.readFileSync(modelPath, 'utf8'));
+      this[cacheKey] = modelModule.normalizeModel(raw, config.aiLearning);
+      this[mtimeKey] = mtime;
+      return this[cacheKey];
+    } catch (err) {
+      logger.warn(`${gameType} 学习模型加载失败，回退基线权重`, { error: err.message });
+      return null;
+    }
+  }
+
   // 获取生效中的学习倍率（无模型 / 非困难档返回 1，保持原有行为）
   _gobangMul(key) {
     return GobangModel.getMultiplier(this._activeGobangModel, key);
+  }
+
+  _chessMul(key) {
+    return ChessModel.getMultiplier(this._activeChessModel, key);
+  }
+
+  _goMul(key) {
+    return GoModel.getMultiplier(this._activeGoModel, key);
   }
 
   // 五子棋 AI 移动
@@ -2056,8 +2099,35 @@ class AIManager {
     switch (difficulty) {
       case 'easy': return this.chessAIEasy(board, aiCol);
       case 'medium': return this.chessAIMedium(board, aiCol);
-      case 'hard': return this.chessAIHard(board, aiCol);
+      case 'hard': return this.chessAIHard(board, aiCol, { learning: true });
+      case 'evolve': return this.getChessEvolveMove(board, aiCol);
       default: return this.chessAIEasy(board, aiCol);
+    }
+  }
+
+  // 象棋「进化」档：独立强化引擎，复用在线学习倍率与统计加分
+  getChessEvolveMove(board, aiCol) {
+    this._activeChessModel = this.getChessModel();
+    try {
+      const cfg = config.aiLearning?.evolve?.chess || {};
+      const mul = {};
+      for (const key of Object.keys(ChessModel.MULTIPLIER_SPECS)) mul[key] = this._chessMul(key);
+      const move = ChessEvolve.chooseMove(this, board, aiCol, {
+        config: cfg,
+        mul,
+        statsModel: this._activeChessModel,
+      });
+      if (move && this.chessIn(move.toR, move.toC) && this.chessColor(board[move.fromR][move.fromC]) === aiCol) {
+        return move;
+      }
+      return this.chessAIHard(board, aiCol, { learning: true });
+    } catch (error) {
+      logger.error('getChessEvolveMove 出错，回退困难档策略', {
+        error: error.message, stack: error.stack,
+      });
+      return this.chessAIHard(board, aiCol, { learning: true });
+    } finally {
+      this._activeChessModel = null;
     }
   }
 
@@ -2178,18 +2248,19 @@ class AIManager {
     let capturedVal = 0;
     if (captured !== 0) {
       capturedVal = this.chessPieceValue(this.chessType(captured));
-      s += capturedVal * 10;
+      s += capturedVal * 10 * this._chessMul('captureOrder');
       if (movingPieceVal < capturedVal) s += (capturedVal - movingPieceVal) * 5;
     }
 
     // 2. 走子后是否会被对方吃掉（避免送子）
     if (this.chessMoveWillBeCaptured(board, fromR, fromC, toR, toC, opCol)) {
+      const threatMul = this._chessMul('threatPenalty');
       if (captured !== 0) {
         const net = capturedVal - movingPieceVal;
-        if (net < 0) s += net * 8;
+        if (net < 0) s += net * 8 * threatMul;
         else s += net * 3;
       } else {
-        s -= movingPieceVal * 8;
+        s -= movingPieceVal * 8 * threatMul;
       }
     }
 
@@ -2208,12 +2279,12 @@ class AIManager {
 
     // 5. 向前推进
     if ((isR && toR < fromR) || (!isR && toR > fromR)) {
-      s += 8;
+      s += 8 * this._chessMul('advanceBonus');
       if (tp === 'bing' || tp === 'zu') s += 15;
     }
 
     // 6. 位置加分
-    s += this.chessPosBonus(tp, toR, toC, isR);
+    s += this.chessPosBonus(tp, toR, toC, isR) * this._chessMul('posBonus');
 
     // 7. 兵 / 卒过河
     if ((tp === 'bing' && isR && toR <= 4) || (tp === 'zu' && !isR && toR >= 5)) {
@@ -2242,22 +2313,24 @@ class AIManager {
 
     let aiVal = 0, opVal = 0;
     const isR = aiCol === 'r';
+    const posMul = this._chessMul('posBonus');
     for (let i = 0; i < aiPieces.length; i++) {
       const p = aiPieces[i];
       const tp = this.chessType(board[p.r][p.c]);
       aiVal += this.chessPieceValue(tp);
-      score += this.chessPosBonus(tp, p.r, p.c, isR);
+      score += this.chessPosBonus(tp, p.r, p.c, isR) * posMul;
     }
     for (let i = 0; i < opPieces.length; i++) {
       const p = opPieces[i];
       const tp = this.chessType(board[p.r][p.c]);
       opVal += this.chessPieceValue(tp);
-      score -= this.chessPosBonus(tp, p.r, p.c, !isR);
+      score -= this.chessPosBonus(tp, p.r, p.c, !isR) * posMul;
     }
-    score += (aiVal - opVal) * 10;
+    score += (aiVal - opVal) * 10 * this._chessMul('pieceValue');
 
-    if (this.chessCheck(board, opCol)) score += 200;
-    if (this.chessCheck(board, aiCol)) score -= 200;
+    const checkWeight = 200 * this._chessMul('checkBonus');
+    if (this.chessCheck(board, opCol)) score += checkWeight;
+    if (this.chessCheck(board, aiCol)) score -= checkWeight;
 
     return score;
   }
@@ -2408,179 +2481,123 @@ class AIManager {
   }
 
   // 象棋困难 AI：Minimax + Alpha-Beta 剪枝搜索 (2-3 层 + 走法限制)
-  chessAIHard(board, aiCol) {
-    const pieces = this.chessPieces(board, aiCol);
-    if (pieces.length === 0) return null;
-    const opCol = aiCol === 'r' ? 'b' : 'r';
-    const totalPieces = pieces.length + this.chessPieces(board, opCol).length;
+  // 搜索骨架不变；仅在学习模型激活时把评估/排序倍率注入既有评分项
+  chessAIHard(board, aiCol, options = {}) {
+    this._activeChessModel = options.learning ? this.getChessModel() : null;
+    try {
+      const pieces = this.chessPieces(board, aiCol);
+      if (pieces.length === 0) return null;
+      const opCol = aiCol === 'r' ? 'b' : 'r';
+      const totalPieces = pieces.length + this.chessPieces(board, opCol).length;
 
-    let depth = 2;
-    let moveLimit = 12;
-    if (totalPieces <= 10) { depth = 3; moveLimit = 15; }
-    if (totalPieces <= 6) { depth = 4; moveLimit = 20; }
+      let depth = 2;
+      let moveLimit = 12;
+      if (totalPieces <= 10) { depth = 3; moveLimit = 15; }
+      if (totalPieces <= 6) { depth = 4; moveLimit = 20; }
 
-    const result = this.chessMinimax(board, depth, -Infinity, Infinity, true, aiCol, moveLimit);
-    if (result && result.move) {
-      return { fromR: result.move.fromR, fromC: result.move.fromC, toR: result.move.toR, toC: result.move.toC };
+      const result = this.chessMinimax(board, depth, -Infinity, Infinity, true, aiCol, moveLimit);
+      if (result && result.move) {
+        return { fromR: result.move.fromR, fromC: result.move.fromC, toR: result.move.toR, toC: result.move.toC };
+      }
+      return this.chessAIMedium(board, aiCol);
+    } finally {
+      this._activeChessModel = null;
     }
-    return this.chessAIMedium(board, aiCol);
   }
 
-  // 围棋 AI 移动
-  getGoAIMove(board, difficulty, currentPlayer) {
+  // 围棋 AI 移动（四档统一由 GoAI 提供：真实规则校验 + 围棋启发式 + 搜索）
+  getGoAIMove(board, difficulty, currentPlayer, extra = {}) {
+    const ko = extra && extra.ko ? extra.ko : null;
     switch (difficulty) {
       case 'easy':
-        return this.getGoEasyMove(board);
+        return this.getGoEasyMove(board, currentPlayer, { ko });
       case 'medium':
-        return this.getGoMediumMove(board, currentPlayer);
+        return this.getGoMediumMove(board, currentPlayer, { ko });
       case 'hard':
-        return this.getGoHardMove(board, currentPlayer);
+        return this.getGoHardMove(board, currentPlayer, { learning: true, ko });
+      case 'evolve':
+        return this.getGoEvolveMove(board, currentPlayer, { ko });
       default:
-        return this.getGoEasyMove(board);
+        return this.getGoEasyMove(board, currentPlayer, { ko });
     }
   }
 
-  // 围棋简单难度 - 智能随机落子
-  getGoEasyMove(board) {
-    const emptyCells = this.getEmptyCells(board);
-    if (emptyCells.length === 0) return null;
-
-    // 优先选择靠近已有棋子的位置
-    const scoredCells = emptyCells.map(cell => {
-      let score = 0;
-      // 检查周围4个方向是否有棋子
-      for (let dr = -2; dr <= 2; dr++) {
-        for (let dc = -2; dc <= 2; dc++) {
-          if (dr === 0 && dc === 0) continue;
-          const nr = cell.r + dr;
-          const nc = cell.c + dc;
-          if (nr >= 0 && nr < board.length && nc >= 0 && nc < board[0].length) {
-            if (board[nr][nc] !== 0) {
-              // 距离越近分数越高
-              const distance = Math.abs(dr) + Math.abs(dc);
-              score += (3 - distance) * 10;
-            }
-          }
-        }
-      }
-      return { r: cell.r, c: cell.c, score };
-    });
-
-    // 按分数排序
-    scoredCells.sort((a, b) => b.score - a.score);
-
-    // 从前20个候选位置中随机选择
-    const topCandidates = scoredCells.slice(0, Math.min(20, scoredCells.length));
-    const selected = topCandidates[Math.floor(Math.random() * topCandidates.length)];
-    // 只返回 r 和 c
-    return { r: selected.r, c: selected.c };
+  // 组装围棋学习倍率（基线为 1；仅 hard / evolve 的学习模型生效时偏离 1）
+  _goWeights() {
+    const weights = {};
+    for (const key of Object.keys(GoAI.DEFAULT_WEIGHTS)) weights[key] = this._goMul(key);
+    return weights;
   }
 
-  // 围棋中等难度 - 基于规则的AI
-  getGoMediumMove(board, currentPlayer) {
-    const opponent = currentPlayer === 1 ? 2 : 1;
-    const emptyCells = this.getEmptyCells(board);
-    if (emptyCells.length === 0) return null;
-
-    // 评估每个空位
-    const scoredCells = emptyCells.map(cell => {
-      let score = 0;
-
-      // 检查周围棋子
-      for (let dr = -1; dr <= 1; dr++) {
-        for (let dc = -1; dc <= 1; dc++) {
-          if (dr === 0 && dc === 0) continue;
-          const nr = cell.r + dr;
-          const nc = cell.c + dc;
-          if (nr >= 0 && nr < board.length && nc >= 0 && nc < board[0].length) {
-            if (board[nr][nc] === currentPlayer) {
-              score += 5; // 靠近自己的棋子
-            } else if (board[nr][nc] === opponent) {
-              score += 3; // 靠近对手的棋子（阻挡）
-            }
-          }
-        }
-      }
-
-      // 检查是否可以吃子
-      if (this.canCapture(board, cell.r, cell.c, currentPlayer)) {
-        score += 50;
-      }
-
-      // 检查是否会被吃
-      if (!this.willBeCaptured(board, cell.r, cell.c, currentPlayer)) {
-        score += 20; // 安全位置
-      }
-
-      return { r: cell.r, c: cell.c, score };
-    });
-
-    // 按分数排序
-    scoredCells.sort((a, b) => b.score - a.score);
-
-    // 从前10个候选位置中随机选择
-    const topCandidates = scoredCells.slice(0, Math.min(10, scoredCells.length));
-    const selected = topCandidates[Math.floor(Math.random() * topCandidates.length)];
-    // 只返回 r 和 c
-    return { r: selected.r, c: selected.c };
+  // 围棋简单档：合法落子中高随机度挑选（不会自杀/乱填眼，但会下缓手）
+  getGoEasyMove(board, currentPlayer = 2, extra = {}) {
+    try {
+      return GoAI.chooseMove(this, board, currentPlayer, {
+        difficulty: 'easy',
+        ko: extra.ko || null,
+      });
+    } catch (error) {
+      logger.error('getGoEasyMove 出错', { error: error.message, stack: error.stack });
+      return null;
+    }
   }
 
-  // 围棋困难难度 - 基于Minimax算法
-  getGoHardMove(board, currentPlayer) {
-    // 使用中等难度算法，但选择最优位置
-    const opponent = currentPlayer === 1 ? 2 : 1;
-    const emptyCells = this.getEmptyCells(board);
-    if (emptyCells.length === 0) return null;
+  // 围棋中等档：先验候选 softmax 随机，基本战术（提子/救子）较少遗漏
+  getGoMediumMove(board, currentPlayer = 2, extra = {}) {
+    try {
+      return GoAI.chooseMove(this, board, currentPlayer, {
+        difficulty: 'medium',
+        ko: extra.ko || null,
+      });
+    } catch (error) {
+      logger.error('getGoMediumMove 出错', { error: error.message, stack: error.stack });
+      return null;
+    }
+  }
 
-    // 评估每个空位
-    const scoredCells = emptyCells.map(cell => {
-      let score = 0;
+  // 围棋困难档：2 层 Alpha-Beta + 学习倍率（easy/medium 不参与学习）
+  getGoHardMove(board, currentPlayer = 2, options = {}) {
+    this._activeGoModel = options.learning ? this.getGoModel() : null;
+    try {
+      const weights = this._goWeights();
+      return GoAI.chooseMove(this, board, currentPlayer, {
+        difficulty: 'hard',
+        weights,
+        ko: options.ko || null,
+        statsModel: options.learning ? this._activeGoModel : null,
+        config: options.config || {},
+      });
+    } catch (error) {
+      logger.error('getGoHardMove 出错', { error: error.message, stack: error.stack });
+      return this.getGoMediumMove(board, currentPlayer, { ko: options.ko || null });
+    } finally {
+      this._activeGoModel = null;
+    }
+  }
 
-      // 检查周围棋子
-      for (let dr = -2; dr <= 2; dr++) {
-        for (let dc = -2; dc <= 2; dc++) {
-          if (dr === 0 && dc === 0) continue;
-          const nr = cell.r + dr;
-          const nc = cell.c + dc;
-          if (nr >= 0 && nr < board.length && nc >= 0 && nc < board[0].length) {
-            if (board[nr][nc] === currentPlayer) {
-              // 距离越近分数越高
-              const distance = Math.abs(dr) + Math.abs(dc);
-              score += (3 - distance) * 8;
-            } else if (board[nr][nc] === opponent) {
-              // 靠近对手的棋子（阻挡）
-              const distance = Math.abs(dr) + Math.abs(dc);
-              score += (3 - distance) * 5;
-            }
-          }
-        }
-      }
-
-      // 检查是否可以吃子
-      if (this.canCapture(board, cell.r, cell.c, currentPlayer)) {
-        score += 100;
-      }
-
-      // 检查是否会被吃
-      if (!this.willBeCaptured(board, cell.r, cell.c, currentPlayer)) {
-        score += 30; // 安全位置
-      }
-
-      // 检查是否在星位附近
-      if (this.isNearStarPoint(cell.r, cell.c)) {
-        score += 15;
-      }
-
-      return { r: cell.r, c: cell.c, score };
-    });
-
-    // 按分数排序
-    scoredCells.sort((a, b) => b.score - a.score);
-
-    // 选择最优位置
-    const selected = scoredCells[0];
-    // 只返回 r 和 c
-    return { r: selected.r, c: selected.c };
+  // 围棋「进化」档：迭代加深搜索 + 学习倍率 + 开局库/局面统计加分
+  getGoEvolveMove(board, currentPlayer = 2, extra = {}) {
+    this._activeGoModel = this.getGoModel();
+    try {
+      const cfg = config.aiLearning?.evolve?.go || {};
+      const weights = this._goWeights();
+      const move = GoAI.chooseMove(this, board, currentPlayer, {
+        difficulty: 'evolve',
+        weights,
+        ko: extra.ko || null,
+        statsModel: this._activeGoModel,
+        config: cfg,
+      });
+      if (move) return move;
+      return this.getGoHardMove(board, currentPlayer, { learning: true, ko: extra.ko || null });
+    } catch (error) {
+      logger.error('getGoEvolveMove 出错，回退困难档策略', {
+        error: error.message, stack: error.stack,
+      });
+      return this.getGoHardMove(board, currentPlayer, { learning: true, ko: extra.ko || null });
+    } finally {
+      this._activeGoModel = null;
+    }
   }
 
   // 检查是否可以吃子
@@ -3180,86 +3197,43 @@ class AIManager {
     return bestName;
   }
 
-  // 围棋智能提示（带意图讲解）
+  // 围棋智能提示（带意图讲解）：复用 GoAI 的围棋启发式挑选推荐点
   getGoSmartHint(board, currentPlayer) {
     try {
-      const opponent = currentPlayer === 1 ? 2 : 1;
-      const aiBoard = board.map(row => [...row]);
-      const empties = this.getEmptyCells(aiBoard);
-      if (empties.length === 0) return null;
-
-      // 开局第一步：天元
-      if (this.isFirstMove(aiBoard)) {
-        const centerR = Math.floor(aiBoard.length / 2);
-        const centerC = Math.floor(aiBoard[0].length / 2);
-        return { move: { r: centerR, c: centerC }, reason: '💡 开局第一步，抢占天元控制全局', type: 'opening' };
+      const weights = {};
+      for (const key of Object.keys(GoAI.DEFAULT_WEIGHTS)) weights[key] = 1;
+      const move = GoAI.chooseMove(this, board, currentPlayer, {
+        difficulty: 'medium',
+        weights,
+      });
+      if (!move || move.pass) return null;
+      const probe = GoAI.probeMove(board, move.r, move.c, currentPlayer, weights);
+      let reason = '📊 战略落子：兼顾气数、连接与势力，稳步经营';
+      let type = 'strategic';
+      if (probe && probe.capturedStones > 0) {
+        reason = '⚔️ 提子！落在这里可以直接提掉对方棋子，收获实空';
+        type = 'capture';
+      } else if (probe && probe.saved > 0) {
+        reason = '🛡️ 救子！己方棋块被打吃，落在这里长气逃出';
+        type = 'save';
+      } else if (probe && probe.atariThreat > 0) {
+        reason = '🔥 打吃！落子后对方棋子只剩一口气，下一手即可提子';
+        type = 'atari';
+      } else if (probe && probe.features.openingScale > 0.25) {
+        reason = '🌐 抢占要点：占据星位/三四线大场，布局领先';
+        type = 'opening';
+      } else if (probe && probe.connectGroups >= 2) {
+        reason = '🔗 连接：把自己的棋块连成一片，避免被分断';
+        type = 'connect';
+      } else if (probe && probe.cutGroups >= 2) {
+        reason = '✂️ 分断：贴近对方两块棋之间，伺机切断';
+        type = 'cut';
       }
-
-      // 1. 提子：落子可提掉对方棋子
-      for (const cell of empties) {
-        if (this.canCapture(aiBoard, cell.r, cell.c, currentPlayer)) {
-          return {
-            move: { r: cell.r, c: cell.c },
-            reason: '⚔️ 提子！落在这里直接提掉对方棋子，收获实空并削弱对手',
-            type: 'capture',
-          };
-        }
-      }
-
-      // 2. 打吃：落子使对方棋子只剩一口气
-      for (const cell of empties) {
-        if (this.isAtariMove(aiBoard, cell.r, cell.c, currentPlayer, opponent)) {
-          return {
-            move: { r: cell.r, c: cell.c },
-            reason: '🔥 打吃！落子后对方棋子只剩一口气，下一手即可提子',
-            type: 'atari',
-          };
-        }
-      }
-
-      // 3. 逃子：己方棋子只剩一口气，先保命
-      const escape = this.findEscapeMove(aiBoard, currentPlayer);
-      if (escape) return escape;
-
-      // 4. 连接 / 分断
-      for (const cell of empties) {
-        const conn = this.isConnectionMove(aiBoard, cell.r, cell.c, currentPlayer, opponent);
-        if (conn) {
-          return { move: { r: cell.r, c: cell.c }, reason: conn.text, type: conn.type };
-        }
-      }
-
-      // 5. 星位 / 角部要点
-      for (const cell of empties) {
-        if (this.isNearStarPoint(cell.r, cell.c)) {
-          return {
-            move: { r: cell.r, c: cell.c },
-            reason: '🌐 抢占要点：这里是角部/星位附近，是布局的关键位置',
-            type: 'star',
-          };
-        }
-      }
-
-      // 6. 战略：综合评分最高的落点
-      const mediumMove = this.getGoMediumMove(aiBoard, currentPlayer);
-      if (mediumMove) {
-        return {
-          move: mediumMove,
-          reason: '📊 战略落子：紧贴己方棋子巩固势力，兼顾攻防、稳步经营',
-          type: 'strategic',
-        };
-      }
-
-      // 兜底：简单模式
-      const easyMove = this.getGoEasyMove(aiBoard);
-      if (easyMove) {
-        return { move: easyMove, reason: '💡 推荐位置', type: 'general' };
-      }
+      return { move: { r: move.r, c: move.c }, reason, type };
     } catch (e) {
       logger.error('getGoSmartHint 出错', { error: e.message });
+      return null;
     }
-
-    return null;
   }
 
   // 判断落子是否对相邻对方棋子形成「打吃」（落子后只剩一口气）

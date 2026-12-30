@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const config = require('../config');
 const logger = require('../utils/logger');
 const dataStore = require('../utils/dataStore');
+const GoRules = require('./go/GoRules');
 
 class GameManager {
   constructor(userManager, accountManager = null, achievementManager = null, aiManager = null) {
@@ -608,6 +609,15 @@ class GameManager {
       }
     }
 
+    // 围棋：按真实规则校验（占位 / 自杀 / 打劫）
+    if (game.gameType === 'go' && game.board) {
+      const check = GoRules.isLegalMove(game.board, position.r, position.c, move.color, game.goKo || null);
+      if (!check.ok) {
+        logger.warn('围棋落子非法', { gameId: game.gameId, position, reason: check.reason });
+        return false;
+      }
+    }
+
     game.moves.push(move);
     game.lastMoveTime = Date.now();
 
@@ -616,7 +626,18 @@ class GameManager {
     moves.push(move);
 
     // 在服务器棋盘上执行移动（保持服务器与客户端同步）
-    if (game.board && game.gameType) {
+    if (game.board && game.gameType === 'go') {
+      const goResult = GoRules.applyMove(game.board, position.r, position.c, move.color, game.goKo || null);
+      if (!goResult.ok) {
+        game.moves.pop();
+        moves.pop();
+        return false;
+      }
+      game.goKo = goResult.ko;
+      game.goPassCount = 0;
+      if (goResult.captured.length > 0) move.capturedStones = goResult.captured;
+      this.updateComebackFlags(game);
+    } else if (game.board && game.gameType) {
       this.executeMove(game.gameType, game.board, position, move.color);
       this.updateComebackFlags(game);
     }
@@ -1986,7 +2007,7 @@ class GameManager {
     for (const [accountId, aiGame] of this.aiGames) {
       if (aiGame.status === 'playing') {
         const user = this.userManager.getUserByAccountId(accountId);
-        const difficultyLabels = { easy: '简单', medium: '中等', hard: '困难' };
+        const difficultyLabels = { easy: '简单', medium: '中等', hard: '困难', evolve: '进化' };
         games.push({
           gameId: aiGame.gameId,
           gameType: aiGame.gameType,
@@ -2307,13 +2328,13 @@ class GameManager {
       return false;
     }
 
-    // 验证难度（evolve 为学习进化档，当前仅五子棋启用）
+    // 验证难度（evolve 为学习进化档，五子棋 / 中国象棋 / 围棋均支持）
     if (!['easy', 'medium', 'hard', 'evolve'].includes(difficulty)) {
       logger.warn('创建AI对战失败：无效的难度', { accountId, difficulty });
       return false;
     }
-    if (difficulty === 'evolve' && gameType !== 'gobang') {
-      logger.warn('创建AI对战失败：进化难度暂仅支持五子棋', { accountId, gameType });
+    if (difficulty === 'evolve' && !['gobang', 'chinese-chess', 'go'].includes(gameType)) {
+      logger.warn('创建AI对战失败：进化难度不支持该游戏', { accountId, gameType });
       return false;
     }
 
@@ -2339,7 +2360,9 @@ class GameManager {
       moves: [],
       status: 'playing',
       startTime: Date.now(),
-      lastMoveTime: Date.now()
+      lastMoveTime: Date.now(),
+      goKo: null,        // 围棋劫点 { r, c, color }
+      goPassCount: 0     // 围棋连续停手次数（连续两次停手数子终局）
     };
 
     // 保存AI游戏
@@ -2407,9 +2430,10 @@ class GameManager {
       return false;
     }
 
-    // 验证移动是否有效
+    // 验证移动是否有效（围棋额外校验自杀与打劫）
     logger.info('🔍 验证移动有效性', { gameType: aiGame.gameType, position, boardSize: aiGame.board.length });
-    if (!this.isValidMove(aiGame.gameType, aiGame.board, position, aiGame.currentPlayer)) {
+    const moveKo = aiGame.gameType === 'go' ? (aiGame.goKo || null) : null;
+    if (!this.isValidMove(aiGame.gameType, aiGame.board, position, aiGame.currentPlayer, moveKo)) {
       logger.warn('❌ AI对战移动失败：无效的移动', { accountId, position, gameType: aiGame.gameType });
       return false;
     }
@@ -2420,7 +2444,18 @@ class GameManager {
       : 0;
 
     // 执行玩家移动
-    this.executeMove(aiGame.gameType, aiGame.board, position, aiGame.currentPlayer);
+    let goResult = null;
+    if (aiGame.gameType === 'go') {
+      goResult = GoRules.applyMove(aiGame.board, position.r, position.c, 1, moveKo);
+      if (!goResult.ok) {
+        logger.warn('❌ AI对战围棋落子非法', { accountId, position, reason: goResult.reason });
+        return false;
+      }
+      aiGame.goKo = goResult.ko;
+      aiGame.goPassCount = 0;
+    } else {
+      this.executeMove(aiGame.gameType, aiGame.board, position, aiGame.currentPlayer);
+    }
     this.updateComebackFlags(aiGame);
 
     // 记录移动
@@ -2431,6 +2466,7 @@ class GameManager {
       timestamp: Date.now()
     };
     if (captured) move.captured = captured;
+    if (goResult && goResult.captured.length > 0) move.capturedStones = goResult.captured;
     aiGame.moves.push(move);
     aiGame.lastMoveTime = Date.now();
 
@@ -2455,9 +2491,20 @@ class GameManager {
     }
     this.broadcastToSpectators(aiGame.gameId, 'move', spectatorData, io);
 
-    // 检查游戏是否结束
-    const gameOver = this.checkGameOver(aiGame.gameType, aiGame.board, aiGame.currentPlayer);
-    if (gameOver) {
+    // 检查游戏是否结束（围棋按数子 / 双方停手判定）
+    if (aiGame.gameType === 'go') {
+      if (this.isGoAIGameEnded(aiGame)) {
+        const wsEnd = this.userManager.getSocketByAccountId(accountId);
+        if (wsEnd) {
+          wsEnd.emit('ai_move_result', {
+            position, color: 1, currentPlayer: 1,
+            board: aiGame.board, captured: goResult.captured, ko: aiGame.goKo,
+          });
+        }
+        await this.finishGoAIGame(aiGame, accountId, io);
+        return true;
+      }
+    } else if (this.checkGameOver(aiGame.gameType, aiGame.board, aiGame.currentPlayer)) {
       await this.endAIGame(accountId, 'win', io);
       return true;
     }
@@ -2473,9 +2520,13 @@ class GameManager {
         color: 1,
         currentPlayer: 2
       };
-      // 象棋需要发送完整棋盘数据
-      if (aiGame.gameType === 'chinese-chess') {
+      // 象棋 / 围棋发送完整棋盘数据（围棋由服务端权威结算提子）
+      if (aiGame.gameType === 'chinese-chess' || aiGame.gameType === 'go') {
         result.board = aiGame.board;
+      }
+      if (aiGame.gameType === 'go') {
+        result.captured = goResult ? goResult.captured : [];
+        result.ko = aiGame.goKo;
       }
       userSocket.emit('ai_move_result', result);
     }
@@ -2520,8 +2571,15 @@ class GameManager {
         aiGame.gameType,
         aiGame.board,
         aiGame.difficulty,
-        aiGame.currentPlayer
+        aiGame.currentPlayer,
+        aiGame.gameType === 'go' ? { ko: aiGame.goKo || null } : undefined
       );
+
+      // 围棋：AI 选择停一手（Pass）或无合法落子
+      if (aiGame.gameType === 'go' && (!aiMove || aiMove.pass)) {
+        await this.handleGoAIPass(aiGame, accountId, io);
+        return;
+      }
 
       if (!aiMove) {
         // 象棋：AI 无合法走法 = 已被将死/困毙，直接判玩家胜，
@@ -2544,8 +2602,26 @@ class GameManager {
         ? aiGame.board[aiMove.toR][aiMove.toC]
         : 0;
 
-      // 执行 AI 移动
-      this.executeMove(aiGame.gameType, aiGame.board, aiMove, aiGame.currentPlayer);
+      // 执行 AI 移动（围棋按真实规则提子并校验合法性）
+      let goResult = null;
+      if (aiGame.gameType === 'go') {
+        const aiKo = aiGame.goKo || null;
+        const legal = GoRules.isLegalMove(aiGame.board, aiMove.r, aiMove.c, 2, aiKo);
+        if (!legal.ok) {
+          logger.warn('AI 围棋着法非法，改为停一手', { accountId, aiMove, reason: legal.reason });
+          await this.handleGoAIPass(aiGame, accountId, io);
+          return;
+        }
+        goResult = GoRules.applyMove(aiGame.board, aiMove.r, aiMove.c, 2, aiKo);
+        if (!goResult.ok) {
+          await this.handleGoAIPass(aiGame, accountId, io);
+          return;
+        }
+        aiGame.goKo = goResult.ko;
+        aiGame.goPassCount = 0;
+      } else {
+        this.executeMove(aiGame.gameType, aiGame.board, aiMove, aiGame.currentPlayer);
+      }
       this.updateComebackFlags(aiGame);
 
       // 记录移动
@@ -2556,6 +2632,7 @@ class GameManager {
         timestamp: Date.now()
       };
       if (captured) move.captured = captured;
+      if (goResult && goResult.captured.length > 0) move.capturedStones = goResult.captured;
       aiGame.moves.push(move);
       aiGame.lastMoveTime = Date.now();
 
@@ -2582,9 +2659,20 @@ class GameManager {
       }
       this.broadcastToSpectators(aiGame.gameId, 'move', spectatorMoveData, io);
 
-      // 检查游戏是否结束
-      const gameOver = this.checkGameOver(aiGame.gameType, aiGame.board, aiGame.currentPlayer);
-      if (gameOver) {
+      // 检查游戏是否结束（围棋按数子 / 停手判定）
+      const endSocket = this.userManager.getSocketByAccountId(accountId);
+      if (aiGame.gameType === 'go') {
+        if (this.isGoAIGameEnded(aiGame)) {
+          if (endSocket) {
+            endSocket.emit('ai_move_result', {
+              position: aiMove, color: 2, currentPlayer: 1,
+              board: aiGame.board, captured: goResult.captured, ko: aiGame.goKo,
+            });
+          }
+          await this.finishGoAIGame(aiGame, accountId, io);
+          return;
+        }
+      } else if (this.checkGameOver(aiGame.gameType, aiGame.board, aiGame.currentPlayer)) {
         this.endAIGame(accountId, 'loss', io);
         return;
       }
@@ -2593,18 +2681,21 @@ class GameManager {
       aiGame.currentPlayer = 1;
 
       // 发送AI移动结果
-      const userSocket = this.userManager.getSocketByAccountId(accountId);
-      if (userSocket) {
+      if (endSocket) {
         const result = {
           position: aiMove,
           color: 2,
           currentPlayer: 1
         };
-        // 象棋需要发送完整棋盘数据
-        if (aiGame.gameType === 'chinese-chess') {
+        // 象棋 / 围棋发送完整棋盘数据
+        if (aiGame.gameType === 'chinese-chess' || aiGame.gameType === 'go') {
           result.board = aiGame.board;
         }
-        userSocket.emit('ai_move_result', result);
+        if (aiGame.gameType === 'go') {
+          result.captured = goResult ? goResult.captured : [];
+          result.ko = aiGame.goKo;
+        }
+        endSocket.emit('ai_move_result', result);
       }
     } catch (error) {
       logger.error('AI 自动移动出错', { accountId, gameType: aiGame.gameType, error: error.message, stack: error.stack });
@@ -2622,8 +2713,97 @@ class GameManager {
     }
   }
 
+  // 围棋：AI 停一手（Pass），连续两次停手则数子终局
+  async handleGoAIPass(aiGame, accountId, io) {
+    const move = { player: 'ai', color: 2, position: null, pass: true, timestamp: Date.now() };
+    aiGame.moves.push(move);
+    aiGame.lastMoveTime = Date.now();
+    aiGame.goPassCount = (aiGame.goPassCount || 0) + 1;
+    const userSocket = this.userManager.getSocketByAccountId(accountId);
+    if (this.isGoAIGameEnded(aiGame)) {
+      if (userSocket) {
+        userSocket.emit('ai_move_result', {
+          position: null, color: 2, currentPlayer: 1, pass: true,
+          board: aiGame.board, ko: aiGame.goKo,
+        });
+      }
+      await this.finishGoAIGame(aiGame, accountId, io);
+      return;
+    }
+    aiGame.currentPlayer = 1;
+    if (userSocket) {
+      userSocket.emit('ai_move_result', {
+        position: null, color: 2, currentPlayer: 1, pass: true,
+        board: aiGame.board, ko: aiGame.goKo,
+      });
+    }
+  }
+
+  // 围棋：玩家停一手（Pass）
+  async handleAIPass(accountId, io) {
+    const aiGame = this.aiGames.get(accountId);
+    if (!aiGame || aiGame.status !== 'playing' || aiGame.gameType !== 'go') return false;
+    if (aiGame.currentPlayer !== 1) return false;
+
+    const move = { player: accountId, color: 1, position: null, pass: true, timestamp: Date.now() };
+    aiGame.moves.push(move);
+    aiGame.lastMoveTime = Date.now();
+    aiGame.goPassCount = (aiGame.goPassCount || 0) + 1;
+    const userSocket = this.userManager.getSocketByAccountId(accountId);
+    if (userSocket) {
+      userSocket.emit('ai_move_result', {
+        position: null, color: 1, currentPlayer: 2, pass: true,
+        board: aiGame.board, ko: aiGame.goKo,
+      });
+    }
+    if (this.isGoAIGameEnded(aiGame)) {
+      await this.finishGoAIGame(aiGame, accountId, io);
+      return true;
+    }
+
+    aiGame.currentPlayer = 2;
+    setTimeout(() => {
+      this.handleAIAutoMove(accountId, io).catch((err) => {
+        logger.error('围棋玩家停手后 AI 行棋失败', { accountId, error: err.message });
+        const ag = this.aiGames.get(accountId);
+        if (ag && ag.status === 'playing') {
+          ag.currentPlayer = 1;
+          const s = this.userManager.getSocketByAccountId(accountId);
+          if (s) s.emit('ai_move_result', { position: null, color: 2, currentPlayer: 1, error: 'AI 思考失败' });
+        }
+      });
+    }, 250);
+    return true;
+  }
+
+  // 围棋终局判定：双方连续停一手 / 棋盘接近填满 / 双方均无合法落子
+  isGoAIGameEnded(aiGame) {
+    if (aiGame.gameType !== 'go') return false;
+    if ((aiGame.goPassCount || 0) >= 2) return true;
+    const board = aiGame.board;
+    const total = board.length * board[0].length;
+    let filled = 0;
+    for (let r = 0; r < board.length; r++) {
+      for (let c = 0; c < board[0].length; c++) if (board[r][c] !== 0) filled++;
+    }
+    if (filled >= total * 0.95) return true;
+    if (filled > total * 0.55) {
+      const ko = aiGame.goKo || null;
+      if (!GoRules.hasLegalMove(board, 1, ko) && !GoRules.hasLegalMove(board, 2, ko)) return true;
+    }
+    return false;
+  }
+
+  // 围棋：按中国规则数子并结算 AI 对局（玩家执黑，AI 执白，白贴 7.5 目）
+  async finishGoAIGame(aiGame, accountId, io) {
+    const score = GoRules.countScore(aiGame.board, 7.5);
+    const result = score.winner === 'black' ? 'win' : (score.winner === 'white' ? 'loss' : 'draw');
+    logger.info('围棋数子终局', { accountId, black: score.black, white: score.white, result });
+    await this.endAIGame(accountId, result, io, { score, reason: '数子' });
+  }
+
   // 结束AI对战
-  async endAIGame(accountId, result, io) {
+  async endAIGame(accountId, result, io, meta = {}) {
     const aiGame = this.aiGames.get(accountId);
     if (!aiGame) return;
 
@@ -2637,11 +2817,12 @@ class GameManager {
 
     // 通知观战者游戏结束
     const endData = {
-      winner: result === 'win' ? accountId : 'ai',
+      winner: result === 'win' ? accountId : (result === 'draw' ? 'draw' : 'ai'),
       player1: accountId,
       player2: 'ai',
       result: result,
-      reason: result === 'win' ? 'win' : 'loss'
+      reason: meta.reason || (result === 'win' ? 'win' : result === 'draw' ? 'draw' : 'loss'),
+      ...(meta.score ? { score: meta.score } : {})
     };
     this.broadcastToSpectators(aiGame.gameId, 'game_ended', endData, io);
     // 清理观战者数据
@@ -2676,7 +2857,7 @@ class GameManager {
         player2: 'ai',
         player1Nickname: user.nickname || user.accountId,
         player2Nickname: 'AI',
-        winner: result === 'win' ? accountId : 'ai',
+        winner: result === 'win' ? accountId : (result === 'draw' ? 'draw' : 'ai'),
         result: result,
         moves: aiGame.moves,
         startTime: aiGame.startTime,
@@ -2694,7 +2875,8 @@ class GameManager {
           record.boardSize = aiGame.boardSize || 15; // 棋盘大小
           record.gameMode = 'ai'; // 游戏模式：ai
           record.difficulty = aiGame.difficulty || 'normal'; // AI难度
-          record.winReason = result === 'win' ? 'player_win' : 'ai_win'; // 获胜原因
+          record.winReason = meta.reason || (result === 'win' ? 'player_win' : 'ai_win'); // 获胜原因
+          if (meta.score) record.score = meta.score; // 围棋数子结果
           break;
         case 'snake':
           // 贪吃蛇游戏特有字段
@@ -2830,9 +3012,9 @@ class GameManager {
       }
     }
 
-    // 困难/进化难度的五子棋对局：作为在线学习样本更新 AI 模型
+    // 困难/进化难度的联机棋类对局：作为在线学习样本更新对应棋种的 AI 模型
     // （仅用已完成对局的权威落子序列，失败不影响结算流程）
-    if (this.aiLearningManager && aiGame.gameType === 'gobang') {
+    if (this.aiLearningManager && ['gobang', 'chinese-chess', 'go'].includes(aiGame.gameType)) {
       try {
         await this.aiLearningManager.recordGame({
           gameType: aiGame.gameType,
@@ -2850,7 +3032,9 @@ class GameManager {
       userSocket.emit('ai_game_end', {
         result: result,
         moves: aiGame.moves,
-        duration: aiGame.duration
+        duration: aiGame.duration,
+        ...(meta.score ? { score: meta.score, reason: meta.reason || '数子' } : {}),
+        ...(aiGame.gameType === 'go' ? { board: aiGame.board } : {})
       });
     }
 
@@ -2949,12 +3133,12 @@ class GameManager {
   }
 
   // 验证移动是否有效
-  isValidMove(gameType, board, position, player) {
+  isValidMove(gameType, board, position, player, extra) {
     switch (gameType) {
       case 'gobang':
         return this.isValidGobangMove(board, position);
       case 'go':
-        return this.isValidGoMove(board, position);
+        return this.isValidGoMove(board, position, player, extra);
       case 'chinese-chess':
         return this.isValidChessMove(board, position, player);
       default:
@@ -2971,13 +3155,13 @@ class GameManager {
     return isValid;
   }
 
-  // 验证围棋移动
-  isValidGoMove(board, position) {
-    const { r, c } = position;
-    logger.info('🔍 验证围棋移动', { r, c, boardLength: board.length, board0Length: board[0]?.length, cellValue: board[r]?.[c] });
-    const isValid = r >= 0 && r < board.length && c >= 0 && c < board[0].length && board[r][c] === 0;
-    logger.info('✅ 围棋移动验证结果', { isValid });
-    return isValid;
+  // 验证围棋移动（占位 / 自杀 / 打劫）
+  isValidGoMove(board, position, player, ko) {
+    if (!position || !Number.isInteger(position.r) || !Number.isInteger(position.c)) return false;
+    const color = player === 2 ? 2 : 1;
+    const check = GoRules.isLegalMove(board, position.r, position.c, color, ko || null);
+    if (!check.ok) logger.info('❌ 围棋落子不合法', { position, reason: check.reason });
+    return check.ok;
   }
 
   // ========== 象棋规则实现 ==========
@@ -3590,6 +3774,10 @@ class GameManager {
 
     // 更新当前玩家为请求悔棋的玩家
     game.currentPlayer = game.player1 === requesterId ? 1 : 2;
+    if (game.gameType === 'go') {
+      game.goKo = null;
+      game.goPassCount = 0;
+    }
 
     // 清除游戏结束状态
     game.status = 'playing';
@@ -3608,6 +3796,13 @@ class GameManager {
       case 'go':
         if (move.position && move.position.r !== undefined) {
           board[move.position.r][move.position.c] = 0;
+          // 恢复被提走的棋子（围棋悔棋必须把提子放回原位）
+          if (Array.isArray(move.capturedStones)) {
+            const restoredColor = move.color === 1 ? 2 : 1;
+            for (const s of move.capturedStones) {
+              if (board[s.r] && board[s.r][s.c] === 0) board[s.r][s.c] = restoredColor;
+            }
+          }
         }
         break;
       case 'chinese-chess':
@@ -3643,6 +3838,10 @@ class GameManager {
     aiGame.currentPlayer = 1; // 玩家回合
     aiGame.status = 'playing';
     aiGame.lastMoveTime = Date.now();
+    if (aiGame.gameType === 'go') {
+      aiGame.goKo = null;
+      aiGame.goPassCount = 0;
+    }
 
     // 发送更新给客户端
     const socket = this.userManager.getSocketByAccountId(accountId);
@@ -3683,11 +3882,8 @@ class GameManager {
   async deductUndoCount(accountId, socket) {
     if (!this.accountManager) return;
     try {
-      const account = await this.accountManager.getAccount(accountId);
-      if (account && account.inventory && account.inventory.undoCount > 0) {
-        account.inventory.undoCount -= 1;
-        await this.accountManager._saveAccount(accountId, account);
-      }
+      // 直接扣减背包独立存储中的次数，禁止把 getAccount() 快照（含 inventory）写回账号文档
+      await this.accountManager.deductInventoryCount(accountId, 'undoCount', 1);
     } catch (err) {
       logger.warn('扣除悔棋次数失败', { error: err.message });
     }
@@ -3763,11 +3959,9 @@ class GameManager {
           // 扣除提示次数
           if (this.accountManager && user.accountId) {
             try {
-              const account = await this.accountManager.getAccount(user.accountId);
-              if (account && account.inventory && account.inventory.hintCount > 0) {
-                account.inventory.hintCount -= 1;
-                await this.accountManager._saveAccount(user.accountId, account);
-                socket.emit('hint_deduct', { success: true, hintCount: account.inventory.hintCount });
+              const deduct = await this.accountManager.deductInventoryCount(user.accountId, 'hintCount', 1);
+              if (deduct.success) {
+                socket.emit('hint_deduct', { success: true, hintCount: deduct.remaining });
               } else {
                 socket.emit('hint_deduct', { success: false, message: '提示次数不足' });
               }

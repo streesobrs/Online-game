@@ -186,8 +186,8 @@ module.exports = {
     challengeTimeout: 60000,                        // 好友挑战请求超时时间（60秒）
     gameIdSuffixLength: 9,                         // 游戏ID随机后缀长度（位）
     boardSizes: {
-      gobang: 15,                                   // 五子棋棋盘 15×15
-      go: 19,                                       // 围棋棋盘 19×19
+      gobang: 19,                                   // 五子棋棋盘 19×19（与 GameManager.initializeGobangBoard 一致）
+      go: 21,                                       // 围棋棋盘 21×21（与 GameManager.initializeGoBoard 一致）
       chineseChess: { rows: 10, cols: 9 }           // 中国象棋棋盘 10行×9列
     }
   },
@@ -348,10 +348,10 @@ module.exports = {
     slowGameThreshold: 15 * 60 * 1000               // 慢速游戏判定（15分钟以上，经验加成）
   },
 
-  // ========== AI 自主学习配置（仅五子棋 hard / evolve）==========
+  // ========== AI 自主学习配置（五子棋 / 中国象棋 / 围棋的 hard / evolve）==========
   aiLearning: {
     enabled: true,
-    games: ['gobang'],                              // 当前仅五子棋启用，稳定后再扩展
+    games: ['gobang', 'chinese-chess', 'go'],       // 三款联机棋种各自独立模型文件
     difficulties: ['hard', 'evolve'],               // 仅困难及以上参与学习与使用学习权重
     learningRate: 0.02,                             // 每局倍率梯度步长
     regularization: 0.01,                           // 向基线回归的正则强度，防止漂移
@@ -368,7 +368,13 @@ module.exports = {
       maxDepth: 10,                                 // 迭代加深最大层数
       candidateLimit: 16,                           // 根层候选池（困难档保持 10）
       vcfMaxDepth: 8,                               // VCF 连续冲四逼胜搜索深度
-      vcfBranchLimit: 4                             // VCF 每层最大分支数
+      vcfBranchLimit: 4,                            // VCF 每层最大分支数
+      chess: {                                      // 象棋进化档（worker 内执行）
+        timeBudgetMs: 380, maxDepth: 4, candidateLimit: 14, moveLimit: 14
+      },
+      go: {                                         // 围棋进化档（worker 内执行）
+        timeBudgetMs: 420, maxDepth: 3, candidateLimit: 16
+      }
     }
   },
 
