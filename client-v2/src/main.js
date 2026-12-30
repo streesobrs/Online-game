@@ -13,7 +13,7 @@ import { api } from './core/api.js';
 import { socket } from './core/socket.js';
 import * as auth from './core/auth.js';
 import { initSystemEvents } from './core/system.js';
-import { initRouter, registerRoute, go, isActive, setRouteGuard, getRouteSeq, setViewCleanup } from './core/router.js';
+import { initRouter, registerRoute, go, isActive, setRouteGuard, getRouteSeq, setViewCleanup, playViewEnter } from './core/router.js';
 import { initShortcuts } from './utils/shortcut.js';
 import * as shortcutManager from './core/shortcuts.js';
 import { NAV_ITEMS, GAMES, FEATURES, findItem } from './data/navItems.js';
@@ -131,6 +131,7 @@ function lazyView(path, exportName, css = []) {
       const render = mod[exportName];
       if (typeof render === 'function') {
         const cleanup = render(viewRoot());
+        playViewEnter();
         if (typeof cleanup === 'function') setViewCleanup(cleanup);
       }
     } catch (err) {
@@ -165,6 +166,7 @@ async function renderShopNext() {
     ]);
     if (seq !== getRouteSeq()) return;
     const cleanup = mod.renderShopNext(viewRoot());
+    playViewEnter();
     if (typeof cleanup === 'function') setViewCleanup(cleanup);
   } catch (err) {
     console.error('[v2] 新版商城加载失败:', err);
@@ -184,6 +186,7 @@ async function renderShopEntry() {
     const mod = await import('./features/shop/index.js');
     if (seq !== getRouteSeq()) return;
     const cleanup = mod.renderShop(viewRoot());
+    playViewEnter();
     if (typeof cleanup === 'function') setViewCleanup(cleanup);
   } catch (err) {
     console.error('[v2] 旧版商城加载失败:', err);

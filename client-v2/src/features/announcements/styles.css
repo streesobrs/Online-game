@@ -84,6 +84,19 @@
   border-radius: 12px;
   padding: 16px 18px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
+  animation: announcement-card-in 0.22s ease;
+}
+
+@keyframes announcement-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .announcement-card.is-pinned {
@@ -228,6 +241,19 @@
 .announcement-popup__item {
   padding-bottom: 10px;
   border-bottom: 1px dashed var(--border-color, #e2e8f0);
+  animation: announcement-page-in 0.22s ease;
+}
+
+@keyframes announcement-page-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .announcement-popup__item:last-of-type {

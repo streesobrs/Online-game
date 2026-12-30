@@ -27,11 +27,12 @@ let lastExp = null;
 let lastLevel = null;
 
 const SYSTEM_STYLE = `
-.system-banner{position:fixed;top:0;left:0;right:0;z-index:9999;padding:10px 16px;color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer}
-.system-banner--maintenance{background:linear-gradient(90deg,#dc2626,#ef4444,#dc2626);background-size:200% 100%;animation:system-shimmer 3s linear infinite}
-.system-banner--schedule{background:linear-gradient(90deg,#b45309,#d97706,#b45309);background-size:200% 100%;animation:system-shimmer 3s linear infinite}
-.system-banner--urgent{background:linear-gradient(90deg,#dc2626,#ef4444,#dc2626);background-size:200% 100%;animation:system-shimmer 1.5s linear infinite}
+.system-banner{position:fixed;top:0;left:0;right:0;z-index:9999;padding:10px 16px;color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer;animation:system-banner-in .3s ease}
+.system-banner--maintenance{background:linear-gradient(90deg,#dc2626,#ef4444,#dc2626);background-size:200% 100%;animation:system-shimmer 3s linear infinite,system-banner-in .3s ease}
+.system-banner--schedule{background:linear-gradient(90deg,#b45309,#d97706,#b45309);background-size:200% 100%;animation:system-shimmer 3s linear infinite,system-banner-in .3s ease}
+.system-banner--urgent{background:linear-gradient(90deg,#dc2626,#ef4444,#dc2626);background-size:200% 100%;animation:system-shimmer 1.5s linear infinite,system-banner-in .3s ease}
 @keyframes system-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@keyframes system-banner-in{from{opacity:0;transform:translateY(-16px)}to{opacity:1;transform:translateY(0)}}
 .exp-animation{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:32px;font-weight:bold;color:#4299e1;text-shadow:0 0 20px rgba(66,153,225,.5);pointer-events:none;z-index:9999;animation:system-exp-float 2s ease-out forwards}
 @keyframes system-exp-float{0%{opacity:0;transform:translate(-50%,-40%) scale(.8)}20%{opacity:1;transform:translate(-50%,-50%) scale(1.05)}60%{opacity:1;transform:translate(-50%,-55%) scale(1)}100%{opacity:0;transform:translate(-50%,-75%) scale(.95)}}
 .levelup-animation{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;padding:40px;border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.3);text-align:center;z-index:9999;animation:system-levelup-pop .5s ease-out}

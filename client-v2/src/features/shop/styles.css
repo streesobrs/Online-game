@@ -1039,3 +1039,24 @@
 
 .shop-lottery-shard-tiers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-color, #e9ecef); font-size: 12px; }
 .shop-lottery-shard-tier { padding: 2px 8px; border-radius: 999px; background: var(--surface-alt, #f1f5f9); color: var(--text-secondary, #4a5568); }
+
+/* 一级视图（商城/背包/外观/抽奖）切换时的入场过渡 */
+.shop-grid,
+.shop-vip-compare,
+.shop-inventory,
+.shop-cosmetics,
+.shop-lottery {
+  animation: shop-view-in 0.22s ease;
+}
+
+@keyframes shop-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

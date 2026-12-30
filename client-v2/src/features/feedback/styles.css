@@ -449,6 +449,19 @@
   display: flex;
   gap: 8px;
   margin-top: 6px;
+  animation: fb-reply-in 0.18s ease;
+}
+
+@keyframes fb-reply-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* 响应式：小屏时头像与 meta 紧凑排布 */
@@ -519,6 +532,22 @@
 
 .fb-tab-content {
   min-height: 200px;
+}
+
+.fb-tab-content > * {
+  animation: fb-tab-in 0.22s ease;
+}
+
+@keyframes fb-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* 帮助 Tab */

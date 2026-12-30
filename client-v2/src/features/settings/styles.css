@@ -121,6 +121,23 @@
   min-width: 0;
 }
 
+/* 分类切换 / 重绘时内容淡入 */
+.settings-content > * {
+  animation: settings-panel-in 0.22s ease;
+}
+
+@keyframes settings-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .settings-hint {
   margin: -4px 0 12px;
   font-size: 12px;

@@ -163,6 +163,19 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  animation: login-step-in 0.24s ease;
+}
+
+@keyframes login-step-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .login-title {

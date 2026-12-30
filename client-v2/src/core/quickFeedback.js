@@ -55,6 +55,10 @@ const STYLE = `
 }
 @keyframes qf-fade{from{opacity:0}to{opacity:1}}
 @keyframes qf-pop{from{transform:scale(.96);opacity:0}to{transform:scale(1);opacity:1}}
+.qf-overlay.is-closing{animation:qf-fade-out .16s ease forwards;pointer-events:none}
+.qf-overlay.is-closing .qf-modal{animation:qf-pop-out .16s ease forwards}
+@keyframes qf-fade-out{to{opacity:0}}
+@keyframes qf-pop-out{to{transform:scale(.96);opacity:0}}
 `;
 
 function ensureStyle() {
@@ -171,10 +175,21 @@ export function registerGameFeedback(provider) {
 }
 
 export function closeModal() {
-  if (overlay) {
-    overlay.remove();
-    overlay = null;
-  }
+  if (!overlay) return;
+  const el = overlay;
+  overlay = null;
+  // 播完退场动画再移除（期间不拦截点击）
+  el.classList.add('is-closing');
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    el.remove();
+  };
+  el.addEventListener('animationend', (e) => {
+    if (e.target === el || e.target === el.querySelector('.qf-modal')) remove();
+  });
+  setTimeout(remove, 240);
 }
 
 function openModal() {

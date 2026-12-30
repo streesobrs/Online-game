@@ -3,10 +3,19 @@
  *
  * 生成命令：npm run changelog
  * 数据源：git 提交记录（遵循 .trae/rules/git-commit-message.md 提交规范）
- * 生成时间：2026-12-30T15:03:52.565+08:00
+ * 生成时间：2026-12-30T16:27:16.953+08:00
  */
 
 export const CHANGELOG = [
+  {
+    "tag": "Build 962",
+    "name": "开放进化难度至所有棋种，新增围棋/象棋AI学习与引擎，修复背包错误重复迁移",
+    "type": "feat",
+    "scope": "全端",
+    "hash": "d116727",
+    "publishedAt": "2026-12-30T15:06:33+08:00",
+    "body": "### 后端改动\n- 新增围棋规则内核模块 GoRules.js，实现权威提子、禁自杀、简化打劫与中国规则数子\n- 新增围棋AI引擎 GoAI.js，支持四档难度（easy/medium/hard/evolve）与停一手逻辑\n- 新增象棋进化档引擎 ChessEvolve.js，用时间预算驱动迭代加深Alpha-Beta\n- 新增围棋进化档兼容层 GoEvolve.js，复用GoAI接口\n- 新增三棋种AI学习模型：ChessModel.js、GoModel.js，支持独立权重与统计\n- 扩展AILearningManager，支持三棋种独立学习，开放hard/evolve难度至象棋/围棋\n- 更新配置，新增象棋/围棋AI学习参数与进化档搜索配置\n- 新增API接口，支持按gameType查询/重置对应棋种AI模型\n- 服务端对局恢复时，围棋同步劫点与停手次数\n\n### 前端改动\n- 调整AI难度描述，移除进化难度仅五子棋限制，开放至所有棋种\n- 修复进化难度按钮渲染逻辑，适配三棋种均开放的情况\n- 新增落子停一手的日志显示，支持围棋Pass着法\n- 扩展棋盘恢复接口，支持围棋传递劫点参数"
+  },
   {
     "tag": "Build 956",
     "name": "新增五子棋进化难度及AI在线学习功能",

@@ -155,11 +155,34 @@ function handleHashChange() {
   if (handler) {
     const ret = handler();
     if (typeof ret === 'function') setViewCleanup(ret);
+    // 同步渲染的视图立即播放入场过渡；异步/懒加载视图返回 Promise，
+    // 由视图在渲染完成后自行调用 playViewEnter，避免旧内容先闪一次动画
+    if (!ret || typeof ret.then !== 'function') playViewEnter();
   } else {
     console.warn(`[Router] 路由未注册: ${id}`);
   }
 
   eventBus.emit('route:change', id);
+}
+
+/**
+ * 重播视图容器的入场过渡（路由切换 / 懒加载视图渲染完成后调用）
+ * 通过移除类 + 强制回流，让 CSS 动画重新从起始帧播放。
+ */
+export function playViewEnter() {
+  const root = document.getElementById('view-root');
+  if (!root) return;
+  root.classList.remove('view-enter');
+  // 强制回流，确保移除类之后动画可以重新触发
+  void root.offsetWidth;
+  root.classList.add('view-enter');
+  // 动画结束后移除类，避免 transform 长期占用影响内部 fixed 定位元素
+  const onEnd = (e) => {
+    if (e.target !== root) return;
+    root.removeEventListener('animationend', onEnd);
+    root.classList.remove('view-enter');
+  };
+  root.addEventListener('animationend', onEnd);
 }
 
 /**

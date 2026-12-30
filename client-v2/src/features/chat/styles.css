@@ -360,6 +360,19 @@
   line-height: 1.5;
   word-break: break-word;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  animation: chat-message-in 0.25s ease;
+}
+
+@keyframes chat-message-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .chat-message-avatar {
@@ -518,9 +531,38 @@
   background: var(--surface, #fff);
   overflow: hidden;
   z-index: 1000;
-  display: none;
-  /* 展开时改为 flex */
+  display: flex;
   flex-direction: column;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(10px) scale(0.96);
+  transform-origin: bottom right;
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s ease;
+}
+
+.float-dock-panel.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+/* Tab 切换内容淡入 */
+.float-dock-body > * {
+  animation: float-dock-tab-in 0.18s ease;
+}
+
+@keyframes float-dock-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .float-dock-tabs {
@@ -674,7 +716,7 @@
   left: 0;
   bottom: 40px;
   z-index: 30;
-  display: none;
+  display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 140px;
@@ -683,10 +725,19 @@
   background: var(--surface-1, #1e293b);
   border: 1px solid var(--border-color, rgba(148, 163, 184, 0.2));
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px) scale(0.96);
+  transform-origin: bottom left;
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
 }
 
 .chat-quick-popup.open {
-  display: flex;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
 }
 
 .chat-quick-item {

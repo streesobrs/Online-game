@@ -77,6 +77,10 @@ const REPLAY_STYLE = `
 .replay-foot{flex-shrink:0;text-align:center;font-size:11px;color:#718096;padding-bottom:10px}
 @keyframes replay-fade{from{opacity:0}to{opacity:1}}
 @keyframes replay-pop{from{transform:scale(.96);opacity:0}to{transform:scale(1);opacity:1}}
+.replay-overlay.is-closing{animation:replay-fade-out .18s ease forwards;pointer-events:none}
+.replay-overlay.is-closing .replay-modal{animation:replay-pop-out .18s ease forwards}
+@keyframes replay-fade-out{to{opacity:0}}
+@keyframes replay-pop-out{to{transform:scale(.96);opacity:0}}
 `;
 
 function ensureStyle() {
@@ -580,8 +584,19 @@ function setSpeed(speed) {
 /** 关闭回放弹窗 */
 export function close() {
   stopPlay();
-  if (activeOverlay) {
-    activeOverlay.remove();
-    activeOverlay = null;
-  }
+  if (!activeOverlay) return;
+  const overlay = activeOverlay;
+  activeOverlay = null;
+  // 播完退场动画再移除（期间不拦截点击）
+  overlay.classList.add('is-closing');
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    overlay.remove();
+  };
+  overlay.addEventListener('animationend', (e) => {
+    if (e.target === overlay || e.target === overlay.querySelector('.replay-modal')) remove();
+  });
+  setTimeout(remove, 260);
 }

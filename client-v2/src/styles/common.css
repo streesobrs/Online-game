@@ -169,6 +169,23 @@
     transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
+/* 路由切换入场：由 router.playViewEnter 在视图渲染后重播 */
+#view-root.view-enter {
+    animation: view-enter 0.28s ease;
+}
+
+@keyframes view-enter {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
 /* 主题按钮高亮 */
 .theme-btn.active {
     outline: 2px solid var(--theme-primary);

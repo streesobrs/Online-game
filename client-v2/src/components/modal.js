@@ -38,6 +38,10 @@ const MODAL_STYLE = `
 body.modal-open{overflow:hidden}
 @keyframes modal-fade{from{opacity:0}to{opacity:1}}
 @keyframes modal-pop{from{transform:scale(.95);opacity:0}to{transform:scale(1);opacity:1}}
+.modal-overlay.is-closing{animation:modal-fade-out .18s ease forwards;pointer-events:none}
+.modal-overlay.is-closing .modal{animation:modal-pop-out .18s ease forwards}
+@keyframes modal-fade-out{to{opacity:0}}
+@keyframes modal-pop-out{to{transform:scale(.96);opacity:0}}
 `;
 
 function ensureStyle() {
@@ -137,12 +141,24 @@ export function show(options = {}) {
  * 关闭当前模态框
  */
 export function close() {
-  if (activeOverlay) {
-    activeOverlay.remove();
-    activeOverlay = null;
-    // 解除 body 滚动锁定
-    document.body.classList.remove('modal-open');
-  }
+  if (!activeOverlay) return;
+  const overlay = activeOverlay;
+  activeOverlay = null;
+  // 解除 body 滚动锁定
+  document.body.classList.remove('modal-open');
+  // 播完退场动画再移除（期间不拦截点击，新弹窗可立即打开）
+  overlay.classList.add('is-closing');
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    overlay.remove();
+  };
+  overlay.addEventListener('animationend', (e) => {
+    if (e.target === overlay || e.target === overlay.querySelector('.modal')) remove();
+  });
+  // 动画被关闭（减少动效）或事件未触发时的兜底
+  setTimeout(remove, 260);
 }
 
 /** 当前是否有模态框打开（供多个全局弹窗排队展示） */

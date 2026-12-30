@@ -785,6 +785,19 @@
   justify-content: center;
   align-items: center;
   min-height: 420px;
+  animation: games-play-in 0.3s ease;
+}
+
+@keyframes games-play-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* ---- 响应式：窄屏改为上下堆叠，游戏卡片横向平铺 ---- */

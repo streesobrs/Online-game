@@ -635,7 +635,7 @@ export function initFloatingChat() {
   const chatTabBtn = el('button', { class: 'float-dock-tab active', onClick: () => switchTab('chat') }, '💬 聊天');
   const onlineTabBtn = el('button', { class: 'float-dock-tab', onClick: () => switchTab('online') }, '👥 在线');
   const bodyEl = el('div', { class: 'float-dock-body' });
-  const panel = el('div', { class: 'float-dock-panel', style: { display: 'none' } }, [
+  const panel = el('div', { class: 'float-dock-panel' }, [
     el('div', { class: 'float-dock-tabs' }, [chatTabBtn, onlineTabBtn]),
     bodyEl,
   ]);
@@ -687,8 +687,8 @@ export function initFloatingChat() {
   }
 
   function toggle() {
-    const visible = panel.style.display !== 'none';
-    panel.style.display = visible ? 'none' : 'flex';
+    const visible = panel.classList.contains('open');
+    panel.classList.toggle('open', !visible);
     btn.classList.toggle('active', !visible);
     if (!visible) {
       switchTab(activeTab);

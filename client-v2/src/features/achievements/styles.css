@@ -141,6 +141,23 @@
   margin-bottom: 12px;
 }
 
+/* 分类 Tab 切换内容淡入 */
+.ach-category {
+  animation: ach-tab-in 0.22s ease;
+}
+
+@keyframes ach-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .ach-category-header .cat-name {
   font-size: 15px;
   font-weight: 700;
@@ -299,6 +316,19 @@
   border-radius: 12px;
   background: var(--surface-alt, linear-gradient(135deg, #f0fff4 0%, #c6f6d5 100%));
   border: 2px solid var(--accent-green, #48bb78);
+  animation: ach-unlock-in 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+@keyframes ach-unlock-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9) translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 .ach-unlock-item[data-head] {
