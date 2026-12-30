@@ -1666,8 +1666,10 @@ class AchievementManager {
           return stats.aiWins >= achievement.condition.wins;
         }
         if (achievement.condition.difficulty && achievement.condition.result) {
-          // 只检查当前游戏的AI对战结果
-          return stats.aiDifficulty === achievement.condition.difficulty &&
+          // 只检查当前游戏的AI对战结果；进化档(evolve)视为困难以上，兼容「击败困难AI」成就
+          const difficultyMatched = stats.aiDifficulty === achievement.condition.difficulty ||
+            (achievement.condition.difficulty === 'hard' && stats.aiDifficulty === 'evolve');
+          return difficultyMatched &&
             stats.aiResult === achievement.condition.result &&
             stats.result === achievement.condition.result;
         }

@@ -21,6 +21,7 @@ const DIFFICULTIES = [
   { id: 'easy', label: '🟢 简单难度', desc: 'AI会随机落子', color: '#48bb78' },
   { id: 'medium', label: '🟡 中等难度', desc: 'AI会进行简单的策略思考', color: '#ed8936' },
   { id: 'hard', label: '🔴 困难难度', desc: 'AI会进行深度的策略思考', color: '#f56565' },
+  { id: 'evolve', label: '🧠 进化难度', desc: '更深搜索 · 持续学习进化（仅五子棋）', color: '#9f7aea' },
 ];
 
 /**
@@ -40,21 +41,28 @@ export function renderAIBattle(container) {
       onClick: () => {
         selectedGame = g.id;
         gameCards.forEach((c) => c.classList.toggle('selected', c.dataset.gameType === selectedGame));
+        renderDifficultyButtons();
       },
     }, `${g.icon} ${g.name}`)
   );
 
-  // 难度按钮
-  const difficultyBtns = DIFFICULTIES.map((d) =>
-    el('button', {
-      class: 'btn ai-difficulty-btn',
-      style: `background:${d.color};`,
-      onClick: () => startAIBattle(container, { gameType: selectedGame, difficulty: d.id }),
-    }, [
-      el('div', { style: 'font-size:16px;font-weight:600;' }, d.label),
-      el('div', { style: 'font-size:12px;color:rgba(255,255,255,0.9);margin-top:6px;' }, d.desc),
-    ])
-  );
+  // 难度按钮（进化档仅五子棋可选）
+  const difficultyBox = el('div', { class: 'ai-difficulties' });
+  function renderDifficultyButtons() {
+    const list = selectedGame === 'gobang' ? DIFFICULTIES : DIFFICULTIES.filter((d) => d.id !== 'evolve');
+    difficultyBox.className = 'ai-difficulties' + (list.length > 3 ? ' ai-difficulties--grid2' : '');
+    difficultyBox.replaceChildren(...list.map((d) =>
+      el('button', {
+        class: 'btn ai-difficulty-btn',
+        style: `background:${d.color};`,
+        onClick: () => startAIBattle(container, { gameType: selectedGame, difficulty: d.id }),
+      }, [
+        el('div', { style: 'font-size:16px;font-weight:600;' }, d.label),
+        el('div', { style: 'font-size:12px;color:rgba(255,255,255,0.9);margin-top:6px;' }, d.desc),
+      ])
+    ));
+  }
+  renderDifficultyButtons();
 
   // 返回大厅按钮
   const backBtn = el('button', { class: 'btn ai-back-btn' }, '🏠 返回大厅');
@@ -68,7 +76,7 @@ export function renderAIBattle(container) {
       el('div', { class: 'ai-label' }, '游戏类型：'),
       el('div', { class: 'flex gap-8', style: 'justify-content:center;flex-wrap:wrap;' }, gameCards),
     ]),
-    el('div', { class: 'ai-difficulties' }, difficultyBtns),
+    difficultyBox,
     backBtn,
   ]));
 

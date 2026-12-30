@@ -235,7 +235,7 @@ function getSettingCategories() {
     'AI对战奖励': [
       'gameRewards.ai.win', 'gameRewards.ai.draw', 'gameRewards.ai.lose',
       'gameRewards.aiDifficultyMultiplier.easy', 'gameRewards.aiDifficultyMultiplier.medium',
-      'gameRewards.aiDifficultyMultiplier.hard'
+      'gameRewards.aiDifficultyMultiplier.hard', 'gameRewards.aiDifficultyMultiplier.evolve'
     ],
     'PvP对战奖励': [
       'gameRewards.pvp.win', 'gameRewards.pvp.draw', 'gameRewards.pvp.lose',

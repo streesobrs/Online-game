@@ -3,6 +3,9 @@ const config = require('../config');
 const logger = require('../utils/logger');
 const { Worker } = require('worker_threads');
 const path = require('path');
+const fs = require('fs');
+const GobangModel = require('./ai/GobangModel');
+const GobangEvolve = require('./ai/GobangEvolve');
 
 // 象棋棋子中文名（用于提示讲解）
 const CHESS_NAMES = {
@@ -12,7 +15,11 @@ const CHESS_NAMES = {
 
 class AIManager {
   constructor() {
-    this.difficultyLevels = ['easy', 'medium', 'hard'];
+    this.difficultyLevels = ['easy', 'medium', 'hard', 'evolve'];
+    // 当前生效的五子棋学习模型（仅在 getGobangHardMove 同步调用期间设置，easy/medium 恒为 null）
+    this._activeGobangModel = null;
+    this._gobangModelCache = null;
+    this._gobangModelMtime = -1;
     // AI 计算 worker（懒加载，避免阻塞主线程事件循环）
     this._worker = null;
     this._workerReady = false;
@@ -113,6 +120,30 @@ class AIManager {
     }
   }
 
+  // 读取五子棋学习模型（按文件 mtime 热加载，主线程与 worker 共用）
+  getGobangModel() {
+    try {
+      const modelPath = path.join(config.paths.data, 'ai_models', 'gobang.json');
+      if (!fs.existsSync(modelPath)) return null;
+      const mtime = fs.statSync(modelPath).mtimeMs;
+      if (this._gobangModelCache && this._gobangModelMtime === mtime) {
+        return this._gobangModelCache;
+      }
+      const raw = JSON.parse(fs.readFileSync(modelPath, 'utf8'));
+      this._gobangModelCache = GobangModel.normalizeModel(raw, config.aiLearning);
+      this._gobangModelMtime = mtime;
+      return this._gobangModelCache;
+    } catch (err) {
+      logger.warn('五子棋学习模型加载失败，回退基线权重', { error: err.message });
+      return null;
+    }
+  }
+
+  // 获取生效中的学习倍率（无模型 / 非困难档返回 1，保持原有行为）
+  _gobangMul(key) {
+    return GobangModel.getMultiplier(this._activeGobangModel, key);
+  }
+
   // 五子棋 AI 移动
   getGobangAIMove(board, difficulty, currentPlayer) {
     try {
@@ -132,13 +163,37 @@ class AIManager {
         case 'medium':
           return this.getGobangMediumMove(board, currentPlayer);
         case 'hard':
-          return this.getGobangHardMove(board, currentPlayer);
+          return this.getGobangHardMove(board, currentPlayer, { learning: true, evolve: false });
+        case 'evolve':
+          return this.getGobangEvolveMove(board, currentPlayer);
         default:
           return this.getGobangEasyMove(board, currentPlayer);
       }
     } catch (error) {
       logger.error('getGobangAIMove 出错', { error: error.message, stack: error.stack });
       return this.getGobangEasyMove(board, currentPlayer);
+    }
+  }
+
+  // 五子棋「进化」档：独立强化引擎（VCF + 迭代加深 Alpha-Beta），复用在线学习权重
+  getGobangEvolveMove(board, currentPlayer) {
+    this._activeGobangModel = this.getGobangModel();
+    try {
+      const move = GobangEvolve.chooseMove(this, board, currentPlayer, {
+        config: config.aiLearning?.evolve,
+      });
+      if (move && board[move.r] && board[move.r][move.c] === 0) return move;
+      const fallback = this.getCandidateMovesEnhanced(board, currentPlayer, 10);
+      return fallback.length > 0
+        ? { r: fallback[0].r, c: fallback[0].c }
+        : { r: Math.floor(board.length / 2), c: Math.floor(board[0].length / 2) };
+    } catch (error) {
+      logger.error('getGobangEvolveMove 出错，回退困难档策略', {
+        error: error.message, stack: error.stack,
+      });
+      return this.getGobangHardMove(board, currentPlayer, { learning: true, evolve: false });
+    } finally {
+      this._activeGobangModel = null;
     }
   }
 
@@ -432,7 +487,9 @@ class AIManager {
   }
 
   // 五子棋困难难度 - 基于 Minimax 算法（增强进攻版）
-  getGobangHardMove(board, currentPlayer) {
+  getGobangHardMove(board, currentPlayer, options = {}) {
+    // 仅 hard/evolve 通过 getGobangAIMove 显式开启学习；提示系统不传 options，保持基线行为
+    this._activeGobangModel = options.learning ? this.getGobangModel() : null;
     try {
       const opponent = currentPlayer === 1 ? 2 : 1;
 
@@ -516,7 +573,10 @@ class AIManager {
 
       // ===== 使用增强的 Minimax 算法 =====
       // 获取候选位置（只搜索最有威胁的位置）
-      const candidateMoves = this.getCandidateMovesEnhanced(board, currentPlayer);
+      const candidateLimit = options.evolve
+        ? (config.aiLearning?.evolve?.candidateLimit || 14)
+        : 10;
+      const candidateMoves = this.getCandidateMovesEnhanced(board, currentPlayer, candidateLimit);
 
       if (candidateMoves.length === 0) {
         // 如果没有候选位置，下在中心
@@ -526,12 +586,15 @@ class AIManager {
       }
 
       // 搜索深度 4-6 层（优化性能，减少计算时间）
-      // 根据棋盘复杂度动态调整深度
+      // 根据棋盘复杂度动态调整深度；进化档额外加深一层
       let depth = 4;  // 降低基础深度
       const emptyCount = this.getEmptyCells(board).length;
       if (emptyCount < 20) depth = 6;   // 残局时深度更深
       else if (emptyCount < 100) depth = 5;  // 中局
       else depth = 4;  // 开局时最浅，保证响应速度
+      if (options.evolve) {
+        depth = Math.min(7, depth + (config.aiLearning?.evolve?.extraDepth || 1));
+      }
 
       const result = this.minimaxOptimized(board, depth, currentPlayer, -Infinity, Infinity, true, candidateMoves);
 
@@ -545,6 +608,8 @@ class AIManager {
     } catch (error) {
       logger.error('getGobangHardMove 出错', { error: error.message, stack: error.stack });
       return this.getGobangMediumMove(board, currentPlayer);
+    } finally {
+      this._activeGobangModel = null;
     }
   }
 
@@ -1696,19 +1761,19 @@ class AIManager {
         }
       }
 
-      // 根据连子数和开放端评分
+      // 根据连子数和开放端评分（困难/进化档叠加学习倍率）
       if (count >= 5) {
-        score += 10000; // 获胜
+        score += 10000; // 获胜（必胜战术，不参与学习）
       } else if (count === 4 && emptyEnds === 2) {
-        score += 1000; // 活四
+        score += 1000 * this._gobangMul('posOpenFour'); // 活四
       } else if (count === 4 && emptyEnds === 1) {
-        score += 100; // 冲四
+        score += 100 * this._gobangMul('posRushFour'); // 冲四
       } else if (count === 3 && emptyEnds === 2) {
-        score += 50; // 活三
+        score += 50 * this._gobangMul('posOpenThree'); // 活三
       } else if (count === 3 && emptyEnds === 1) {
-        score += 10; // 冲三
+        score += 10 * this._gobangMul('posSleepThree'); // 冲三
       } else if (count === 2 && emptyEnds === 2) {
-        score += 5; // 活二
+        score += 5 * this._gobangMul('posOpenTwo'); // 活二
       }
     }
 
@@ -2649,7 +2714,7 @@ class AIManager {
   }
 
   // 增强版候选位置获取（更严格的筛选）
-  getCandidateMovesEnhanced(board, currentPlayer) {
+  getCandidateMovesEnhanced(board, currentPlayer, limit = 10) {
     const candidates = [];
     const visited = new Set();
     const opponent = currentPlayer === 1 ? 2 : 1;
@@ -2683,40 +2748,47 @@ class AIManager {
     // 按分数排序，优先搜索高分位置
     candidates.sort((a, b) => b.score - a.score);
 
-    // 减少候选数量到 10 个（优化性能，只保留最有威胁的位置）
-    return candidates.slice(0, Math.min(10, candidates.length));
+    // 只保留最有威胁的位置（进化档扩大候选池）
+    return candidates.slice(0, Math.min(limit, candidates.length));
   }
 
-  // 增强版候选位置评估（更重视进攻）
+  // 增强版候选位置评估（更重视进攻；困难/进化档叠加学习权重与统计加分）
   evaluateCandidatePositionEnhanced(board, r, c, currentPlayer) {
     const opponent = currentPlayer === 1 ? 2 : 1;
     let score = 0;
 
     // 进攻评分（极高权重）
     board[r][c] = currentPlayer;
-    score += this.evaluatePosition(board, r, c, currentPlayer) * 2.5;
+    const attack = this.evaluatePosition(board, r, c, currentPlayer);
+    score += attack * 2.5 * this._gobangMul('candAttack');
     board[r][c] = 0;
 
     // 防守评分（降低权重，让AI更具进攻性）
     board[r][c] = opponent;
-    score += this.evaluatePosition(board, r, c, opponent) * 0.8;
+    const defense = this.evaluatePosition(board, r, c, opponent);
+    score += defense * 0.8 * this._gobangMul('candDefense');
     board[r][c] = 0;
+
+    // 开局库 / 局面统计加分（仅在 hard/evolve 且样本充足时非零）
+    if (this._activeGobangModel) {
+      score += GobangModel.getStatsBonus(this._activeGobangModel, board, { r, c }, currentPlayer, config.aiLearning);
+    }
 
     return score;
   }
 
-  // 高级棋盘评估函数（增强进攻版）
+  // 高级棋盘评估函数（增强进攻版，叠加学习倍率）
   evaluateBoardAdvanced(board, currentPlayer) {
     const opponent = currentPlayer === 1 ? 2 : 1;
     let score = 0;
 
     // 评估连子情况 - 显著提高进攻权重
-    score += this.evaluateLinesAdvanced(board, currentPlayer) * 25; // 进攻权重进一步提高
-    score -= this.evaluateLinesAdvanced(board, opponent) * 16;     // 防守权重相对降低
+    score += this.evaluateLinesAdvanced(board, currentPlayer) * 25 * this._gobangMul('attackScale');
+    score -= this.evaluateLinesAdvanced(board, opponent) * 16 * this._gobangMul('defenseScale');
 
     // 位置优势评估
-    score += this.evaluatePositionAdvantage(board, currentPlayer);
-    score -= this.evaluatePositionAdvantage(board, opponent) * 1.1;
+    score += this.evaluatePositionAdvantage(board, currentPlayer) * this._gobangMul('posScale');
+    score -= this.evaluatePositionAdvantage(board, opponent) * 1.1 * this._gobangMul('oppPosScale');
 
     return score;
   }
@@ -2774,21 +2846,21 @@ class AIManager {
             }
           }
 
-          // 评分（进一步提高进攻相关评分）
+          // 评分（进一步提高进攻相关评分；困难/进化档叠加学习倍率）
           if (count >= 5) {
-            score += 600000; // 获胜 - 极高权重
+            score += 600000 * this._gobangMul('patFive'); // 获胜 - 极高权重
           } else if (count === 4 && emptyEnds === 2) {
-            score += 60000; // 活四 - 必胜局面，权重提高
+            score += 60000 * this._gobangMul('patOpenFour'); // 活四 - 必胜局面
           } else if (count === 4 && emptyEnds === 1) {
-            score += 6000; // 冲四 - 强威胁，权重提高
+            score += 6000 * this._gobangMul('patRushFour'); // 冲四 - 强威胁
           } else if (count === 3 && emptyEnds === 2) {
-            score += 2500; // 活三 - 很强的威胁，权重提高
+            score += 2500 * this._gobangMul('patOpenThree'); // 活三 - 很强的威胁
           } else if (count === 3 && emptyEnds === 1) {
-            score += 600; // 眠三
+            score += 600 * this._gobangMul('patSleepThree'); // 眠三
           } else if (count === 2 && emptyEnds === 2) {
-            score += 250; // 活二
+            score += 250 * this._gobangMul('patOpenTwo'); // 活二
           } else if (count === 2 && emptyEnds === 1) {
-            score += 60; // 眠二
+            score += 60 * this._gobangMul('patSleepTwo'); // 眠二
           }
         }
       }

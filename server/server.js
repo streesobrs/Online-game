@@ -28,6 +28,7 @@ const VersionManager = require('./modules/VersionManager');
 const AccountManager = require('./modules/AccountManager');
 const AchievementManager = require('./modules/AchievementManager');
 const AIManager = require('./modules/AIManager');
+const AILearningManager = require('./modules/AILearningManager');
 const ThemeManager = require('./modules/ThemeManager');
 const FeedbackManager = require('./modules/FeedbackManager');
 const GameFeedbackManager = require('./modules/GameFeedbackManager');
@@ -937,6 +938,23 @@ app.get('/api/status', (req, res) => {
     peakOnline: userManager.getSystemStats().peakOnline,
     timestamp: Date.now()
   });
+});
+
+// AI 学习模型状态（供后台 / 调试观察进化进度）
+app.get('/api/ai/model', (req, res) => {
+  res.json({ success: true, data: aiLearningManager.getStats() });
+});
+
+// 重置 AI 学习模型为基线（管理员）
+app.post('/api/ai/model/reset', authenticateToken, async (req, res) => {
+  try {
+    const data = await aiLearningManager.reset();
+    logAdminRest(req, 'reset_ai_model', {}, {});
+    res.json({ success: true, data });
+  } catch (err) {
+    logger.error('重置 AI 模型失败', { error: err.message });
+    res.status(500).json({ success: false, message: '重置失败' });
+  }
 });
 
 // 版本信息API（统一从 config.versionData 获取）
@@ -2823,7 +2841,11 @@ logger.info('勋章系统初始化完成');
 const aiManager = new AIManager();
 logger.info('AI引擎初始化完成');
 
+const aiLearningManager = new AILearningManager();
+logger.info('AI在线学习管理器初始化完成');
+
 const gameManager = new GameManager(userManager, accountManager, achievementManager, aiManager);
+gameManager.aiLearningManager = aiLearningManager;
 gameManager.operationLogger = operationLogger;
 logger.info('游戏管理器初始化完成');
 

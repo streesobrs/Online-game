@@ -341,10 +341,35 @@ module.exports = {
     aiDifficultyMultiplier: {
       easy: 1.0,                                    // 简单难度：1倍
       medium: 1.5,                                  // 中等难度：1.5倍
-      hard: 2.0                                     // 困难难度：2倍
+      hard: 2.0,                                    // 困难难度：2倍
+      evolve: 2.5                                   // 进化难度：2.5倍
     },
     quickGameThreshold: 5 * 60 * 1000,              // 快速游戏判定（5分钟内结束，经验打折）
     slowGameThreshold: 15 * 60 * 1000               // 慢速游戏判定（15分钟以上，经验加成）
+  },
+
+  // ========== AI 自主学习配置（仅五子棋 hard / evolve）==========
+  aiLearning: {
+    enabled: true,
+    games: ['gobang'],                              // 当前仅五子棋启用，稳定后再扩展
+    difficulties: ['hard', 'evolve'],               // 仅困难及以上参与学习与使用学习权重
+    learningRate: 0.02,                             // 每局倍率梯度步长
+    regularization: 0.01,                           // 向基线回归的正则强度，防止漂移
+    advantageTemperature: 50,                       // 基线策略 softmax 温度（相对优势信用分配）
+    advantageCandidates: 12,                        // 每个决策点枚举的备选落点数
+    streakDamping: 0.2,                             // 连胜/连败超过 2 局后的学习率衰减
+    minMoves: 6,                                    // 少于该步数的对局不学习（异常/中途退出）
+    minGamesForStats: 8,                            // 开局库/局面统计生效前的最低学习局数
+    difficultyWeight: { hard: 0.6, evolve: 1.0 },   // 进化档样本权重更高
+    maxOpeningEntries: 300,                         // 开局库最大键数
+    maxPositionEntries: 800,                        // 局面统计最大键数
+    evolve: {
+      timeBudgetMs: 380,                            // 迭代加深搜索时间预算（worker 内执行，不阻塞主线程）
+      maxDepth: 10,                                 // 迭代加深最大层数
+      candidateLimit: 16,                           // 根层候选池（困难档保持 10）
+      vcfMaxDepth: 8,                               // VCF 连续冲四逼胜搜索深度
+      vcfBranchLimit: 4                             // VCF 每层最大分支数
+    }
   },
 
   // ========== 贪吃蛇游戏奖励配置 ==========

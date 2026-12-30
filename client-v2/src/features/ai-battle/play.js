@@ -68,12 +68,12 @@ function convertBackendBoardToFrontend(board) {
   return out;
 }
 
-const DIFF_LABEL = { easy: '简单', medium: '中等', hard: '困难' };
+const DIFF_LABEL = { easy: '简单', medium: '中等', hard: '困难', evolve: '进化' };
 
 /**
  * 开始 AI 对局
  * @param {HTMLElement} container - 内容容器（#view-root）
- * @param {{ gameType: string, difficulty: 'easy'|'medium'|'hard', snapshot?: Object }} opts
+ * @param {{ gameType: string, difficulty: 'easy'|'medium'|'hard'|'evolve', snapshot?: Object }} opts
  *        snapshot 为重连快照（战局内刷新后恢复）：提供时不再向服务端创建新对局，
  *        直接用快照重建棋盘与回合状态。
  */

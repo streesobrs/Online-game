@@ -62,6 +62,11 @@
   margin: 20px 0;
 }
 
+/* 进化档开放时共 4 个选项，改成 2×2，避免 3+1 的孤立排布 */
+.ai-difficulties--grid2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .ai-difficulty-btn {
   padding: 18px;
   border-radius: 8px;

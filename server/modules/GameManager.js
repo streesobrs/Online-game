@@ -2307,9 +2307,13 @@ class GameManager {
       return false;
     }
 
-    // 验证难度
-    if (!['easy', 'medium', 'hard'].includes(difficulty)) {
+    // 验证难度（evolve 为学习进化档，当前仅五子棋启用）
+    if (!['easy', 'medium', 'hard', 'evolve'].includes(difficulty)) {
       logger.warn('创建AI对战失败：无效的难度', { accountId, difficulty });
+      return false;
+    }
+    if (difficulty === 'evolve' && gameType !== 'gobang') {
+      logger.warn('创建AI对战失败：进化难度暂仅支持五子棋', { accountId, gameType });
       return false;
     }
 
@@ -2482,6 +2486,8 @@ class GameManager {
       thinkTime = Math.floor(Math.random() * 81) + 20; // 20-100ms
     } else if (aiGame.difficulty === 'medium') {
       thinkTime = Math.floor(Math.random() * 201) + 100; // 100-300ms
+    } else if (aiGame.difficulty === 'evolve') {
+      thinkTime = Math.floor(Math.random() * 201) + 200; // 200-400ms（实际搜索在 worker 中另用 380ms 预算）
     } else {
       thinkTime = Math.floor(Math.random() * 301) + 200; // 200-500ms
     }
@@ -2732,7 +2738,9 @@ class GameManager {
       }
 
       // 根据难度调整
-      if (aiGame.difficulty === 'hard') {
+      if (aiGame.difficulty === 'evolve') {
+        expReward = Math.floor(expReward * (config.gameRewards.aiDifficultyMultiplier.evolve || 2.5));
+      } else if (aiGame.difficulty === 'hard') {
         expReward = Math.floor(expReward * config.gameRewards.aiDifficultyMultiplier.hard);
       } else if (aiGame.difficulty === 'medium') {
         expReward = Math.floor(expReward * config.gameRewards.aiDifficultyMultiplier.medium);
@@ -2819,6 +2827,21 @@ class GameManager {
         if (unlockedAchievements.length > 0 && userSocket) {
           userSocket.emit('achievements_unlocked', { achievements: unlockedAchievements });
         }
+      }
+    }
+
+    // 困难/进化难度的五子棋对局：作为在线学习样本更新 AI 模型
+    // （仅用已完成对局的权威落子序列，失败不影响结算流程）
+    if (this.aiLearningManager && aiGame.gameType === 'gobang') {
+      try {
+        await this.aiLearningManager.recordGame({
+          gameType: aiGame.gameType,
+          difficulty: aiGame.difficulty,
+          moves: aiGame.moves,
+          result,
+        });
+      } catch (err) {
+        logger.error('AI 学习样本记录失败', { accountId, error: err.message });
       }
     }
 
